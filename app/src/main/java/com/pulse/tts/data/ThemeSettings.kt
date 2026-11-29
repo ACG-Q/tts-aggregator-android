@@ -28,16 +28,30 @@ internal fun legacyThemeSelection(legacy: String?): ThemeSelection? = when (lega
     else -> null
 }
 
-/** 从 JSON 对象解码应用设置；旧格式会补齐主题字段。 */
+/** 从 JSON 对象解码应用设置；旧格式会补齐主题与加速地址字段。 */
 internal fun decodeAppSettings(json: Json, obj: JsonObject): AppSettings? {
-    val settings = runCatching {
+    var settings = runCatching {
         json.decodeFromJsonElement(AppSettings.serializer(), obj)
     }.getOrNull() ?: return null
-    if ("themeStyle" in obj || "themeSkin" in obj) return settings
 
-    val legacy = runCatching { obj["theme"]?.jsonPrimitive?.contentOrNull }.getOrNull()
-    val selection = legacyThemeSelection(legacy) ?: return settings
-    return settings.copy(themeStyle = selection.style, themeSkin = selection.skin)
+    // 旧版把明暗与风格混在一个 theme 字段里
+    if ("themeStyle" !in obj && "themeSkin" !in obj) {
+        val legacy = runCatching { obj["theme"]?.jsonPrimitive?.contentOrNull }.getOrNull()
+        val selection = legacyThemeSelection(legacy)
+        if (selection != null) {
+            settings = settings.copy(themeStyle = selection.style, themeSkin = selection.skin)
+        }
+    }
+
+    // 旧版只有一个加速前缀
+    if ("githubProxies" !in obj) {
+        val legacy = runCatching { obj["githubProxy"]?.jsonPrimitive?.contentOrNull }.getOrNull()
+        if (legacy != null) {
+            settings = settings.copy(githubProxies = normalizeGithubProxyList(listOf(legacy)))
+        }
+    }
+
+    return settings.copy(githubProxies = normalizeGithubProxyList(settings.githubProxies))
 }
 
 /** 从原始 JSON 文本解码应用设置，兼容旧 `theme` 字段。 */

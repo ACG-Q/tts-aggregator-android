@@ -1,5 +1,6 @@
 package com.pulse.tts.data
 
+import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -100,5 +101,50 @@ class GithubProxyTest {
         assertTrue(isValidGithubProxy(""))
         assertFalse(isValidGithubProxy("https://a b.com"))
         assertNull(normalizeGithubProxy("ftp://a.com"))
+    }
+
+    private val json = Json {
+        ignoreUnknownKeys = true
+        isLenient = true
+        encodeDefaults = true
+    }
+
+    @Test
+    fun `旧单地址迁移为列表`() {
+        val decoded = decodeAppSettings(json, """{"githubProxy":"https://ghproxy.net"}""")
+        assertEquals(listOf("https://ghproxy.net/"), decoded!!.githubProxies)
+    }
+
+    @Test
+    fun `旧地址为空时迁移为空列表`() {
+        val decoded = decodeAppSettings(json, """{"githubProxy":"  "}""")
+        assertEquals(emptyList<String>(), decoded!!.githubProxies)
+    }
+
+    @Test
+    fun `旧地址非法时丢弃`() {
+        val decoded = decodeAppSettings(json, """{"githubProxy":"ftp://a.com"}""")
+        assertEquals(emptyList<String>(), decoded!!.githubProxies)
+    }
+
+    @Test
+    fun `新列表存在时不读旧键`() {
+        val raw = """{"githubProxy":"https://old.com/","githubProxies":["https://new.com/"]}"""
+        val decoded = decodeAppSettings(json, raw)
+        assertEquals(listOf("https://new.com/"), decoded!!.githubProxies)
+    }
+
+    @Test
+    fun `同时含旧主题与旧地址时两者都迁移`() {
+        val raw = """{"theme":"DARK","githubProxy":"https://ghproxy.net/"}"""
+        val decoded = decodeAppSettings(json, raw)!!
+        assertEquals(ThemeStyle.DARK, decoded.themeStyle)
+        assertEquals(listOf("https://ghproxy.net/"), decoded.githubProxies)
+    }
+
+    @Test
+    fun `新配置的列表也会归一化去重`() {
+        val raw = """{"githubProxies":["https://A.com","https://a.com/","ftp://b.com"]}"""
+        assertEquals(listOf("https://A.com/"), decodeAppSettings(json, raw)!!.githubProxies)
     }
 }

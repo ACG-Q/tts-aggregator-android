@@ -183,9 +183,9 @@ class UpdateRepository(
     }
 
     private fun candidateUrls(url: String): List<String> {
-        val proxy = normalizeGithubProxy(settings.appSettings.value.githubProxy)
+        val proxies = settings.appSettings.value.githubProxies
         return buildList {
-            if (!proxy.isNullOrBlank()) add(buildProxiedUrl(proxy, url))
+            proxies.forEach { add(buildProxiedUrl(it, url)) }
             add(url)
         }
     }

@@ -35,6 +35,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.pulse.tts.data.exportNodesJson
 import com.pulse.tts.data.normalizeGithubProxy
+import com.pulse.tts.data.normalizeGithubProxyList
 import com.pulse.tts.ui.appViewModel
 import com.pulse.tts.ui.components.AppTextField
 import com.pulse.tts.ui.components.PulseSubHeader
@@ -197,17 +198,17 @@ fun MoreSettingsScreen(
                     icon = Icons.Rounded.Cloud,
                     title = "GitHub 加速地址",
                     subtitle = "仅用于检查更新与下载 APK，留空直连",
-                    value = appSettings.githubProxy
-                        .takeIf { it.isNotBlank() }
+                    value = appSettings.githubProxies.firstOrNull()
+                        ?.takeIf { it.isNotBlank() }
                         ?.let { shortUrl(it, 22) }
                         ?: "直连",
                     onClick = {
-                        proxyDraft = appSettings.githubProxy
+                        proxyDraft = appSettings.githubProxies.firstOrNull().orEmpty()
                         proxyError = null
                         showProxyInput = true
                     },
                     onTrailingClick = {
-                        proxyDraft = appSettings.githubProxy
+                        proxyDraft = appSettings.githubProxies.firstOrNull().orEmpty()
                         proxyError = null
                         showProxyInput = true
                     },
@@ -295,7 +296,7 @@ fun MoreSettingsScreen(
                         if (normalized == null) {
                             proxyError = "地址必须以 http:// 或 https:// 开头"
                         } else {
-                            vm.updateApp { it.copy(githubProxy = normalized) }
+                            vm.updateApp { it.copy(githubProxies = normalizeGithubProxyList(listOf(normalized))) }
                             showProxyInput = false
                             onToast(if (normalized.isBlank()) "已改为直连" else "加速地址已保存")
                         }

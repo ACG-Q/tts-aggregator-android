@@ -61,8 +61,8 @@ data class AppSettings(
     /** 朗读音频缓存保留天数，0 = 关闭 */
     val audioCacheDays: Int = 7,
     val lanSyncAutoAllow: Boolean = false,
-    /** GitHub 加速前缀，留空表示直连；只用于检查更新与 APK 下载 */
-    val githubProxy: String = "",
+    /** GitHub 加速前缀，按顺序尝试，空列表表示仅直连；只用于检查更新与 APK 下载 */
+    val githubProxies: List<String> = emptyList(),
     /** 更新渠道，默认只收正式发布 */
     val updateChannel: UpdateChannel = UpdateChannel.STABLE,
     /** 最近一次被「稍后」关掉的更新版本，用于启动静默 */
