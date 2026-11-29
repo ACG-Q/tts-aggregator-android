@@ -57,38 +57,6 @@ fun shouldCheckOnLaunch(lastCheckAt: Long, now: Long): Boolean =
         now < lastCheckAt ||
         now - lastCheckAt >= UPDATE_CHECK_INTERVAL_MS
 
-/** 加速地址是否可接受：留空表示直连，否则只接受 http(s)。 */
-fun isValidGithubProxy(raw: String): Boolean {
-    val text = raw.trim()
-    if (text.isEmpty()) return true
-    val scheme = when {
-        text.startsWith("https://", ignoreCase = true) -> "https://"
-        text.startsWith("http://", ignoreCase = true) -> "http://"
-        else -> return false
-    }
-    val rest = text.substring(scheme.length)
-    return rest.isNotBlank() && rest.none { it.isWhitespace() }
-}
-
-/**
- * 规范化加速地址：留空返回空串，非法返回 null，合法时补尾部斜杠。
- */
-fun normalizeGithubProxy(raw: String): String? {
-    val text = raw.trim()
-    if (text.isEmpty()) return ""
-    if (!isValidGithubProxy(text)) return null
-    return if (text.endsWith("/")) text else "$text/"
-}
-
-/**
- * 代理前缀拼接：`https://ghproxy.net/` + `https://github.com/...`
- * 留空代理原样返回，供直连场景复用。
- */
-fun buildProxiedUrl(proxy: String, url: String): String {
-    val prefix = proxy.trim().removeTrailingSlash()
-    return if (prefix.isEmpty()) url else "$prefix/$url"
-}
-
 /** 按设备 ABI 优先选择安装包，最后回退 universal 与任意可用项。 */
 fun pickApk(info: UpdateInfo, abis: List<String>): ApkTarget? {
     for (abi in abis) {
