@@ -124,7 +124,7 @@ class UpdateRepository(
 
         _state.update { it.copy(downloading = true, progress = null, downloadFailedPage = null) }
         try {
-            for (url in candidateUrls(target.url)) {
+            for (url in orderedUrls(target.url)) {
                 try {
                     return downloader.download(url, target.abi, info.sha256[target.abi]) { progress ->
                         _state.update { it.copy(progress = progress) }
@@ -170,7 +170,7 @@ class UpdateRepository(
 
     /** 加速地址优先、直连兜底；全部失败返回 null。 */
     private suspend fun <T> fetchWithFallback(url: String, fetch: suspend (String) -> T): T? {
-        for (candidate in candidateUrls(url)) {
+        for (candidate in orderedUrls(url)) {
             try {
                 return fetch(candidate)
             } catch (e: CancellationException) {
@@ -182,13 +182,9 @@ class UpdateRepository(
         return null
     }
 
-    private fun candidateUrls(url: String): List<String> {
-        val proxies = settings.appSettings.value.githubProxies
-        return buildList {
-            proxies.forEach { add(buildProxiedUrl(it, url)) }
-            add(url)
-        }
-    }
+    /** 普通请求代理优先；API 请求直连优先。详见 [candidateUrls]。 */
+    private fun orderedUrls(url: String): List<String> =
+        candidateUrls(settings.appSettings.value.githubProxies, url)
 
     private fun releasePageOf(info: UpdateInfo): String =
         info.releasePage.takeIf { it.isNotBlank() } ?: UpdateClient.RELEASE_PAGE
