@@ -4,14 +4,11 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.FileUpload
@@ -34,16 +31,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.pulse.tts.data.exportNodesJson
-import com.pulse.tts.data.normalizeGithubProxy
-import com.pulse.tts.data.normalizeGithubProxyList
 import com.pulse.tts.ui.appViewModel
-import com.pulse.tts.ui.components.AppTextField
 import com.pulse.tts.ui.components.PulseSubHeader
 import com.pulse.tts.ui.components.SettingConfirmSheet
 import com.pulse.tts.ui.components.SettingDivider
 import com.pulse.tts.ui.components.SettingSection
 import com.pulse.tts.ui.components.SettingValueRow
-import com.pulse.tts.ui.util.shortUrl
 import com.pulse.tts.viewmodel.SettingsViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -74,9 +67,6 @@ fun MoreSettingsScreen(
 
     var showPrivacy by remember { mutableStateOf(false) }
     var showClearLogs by remember { mutableStateOf(false) }
-    var showProxyInput by remember { mutableStateOf(false) }
-    var proxyDraft by remember { mutableStateOf("") }
-    var proxyError by remember { mutableStateOf<String?>(null) }
 
     val importLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument(),
@@ -193,28 +183,6 @@ fun MoreSettingsScreen(
                 )
             }
 
-            SettingSection("下载") {
-                SettingValueRow(
-                    icon = Icons.Rounded.Cloud,
-                    title = "GitHub 加速地址",
-                    subtitle = "仅用于检查更新与下载 APK，留空直连",
-                    value = appSettings.githubProxies.firstOrNull()
-                        ?.takeIf { it.isNotBlank() }
-                        ?.let { shortUrl(it, 22) }
-                        ?: "直连",
-                    onClick = {
-                        proxyDraft = appSettings.githubProxies.firstOrNull().orEmpty()
-                        proxyError = null
-                        showProxyInput = true
-                    },
-                    onTrailingClick = {
-                        proxyDraft = appSettings.githubProxies.firstOrNull().orEmpty()
-                        proxyError = null
-                        showProxyInput = true
-                    },
-                )
-            }
-
             SettingSection("关于") {
                 SettingValueRow(
                     icon = Icons.Rounded.Info,
@@ -254,57 +222,6 @@ fun MoreSettingsScreen(
                 vm.clearLogs()
                 showClearLogs = false
                 onToast("调用日志已清空")
-            },
-        )
-    }
-
-    if (showProxyInput) {
-        AlertDialog(
-            onDismissRequest = { showProxyInput = false },
-            title = { Text("GitHub 加速地址") },
-            text = {
-                Column {
-                    AppTextField(
-                        value = proxyDraft,
-                        onValueChange = {
-                            proxyDraft = it
-                            proxyError = null
-                        },
-                        placeholder = "https://ghproxy.net/",
-                        isError = proxyError != null,
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        "填写加速服务前缀，例如 https://ghproxy.net/。留空表示直连。",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    proxyError?.let { error ->
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            error,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        val normalized = normalizeGithubProxy(proxyDraft)
-                        if (normalized == null) {
-                            proxyError = "地址必须以 http:// 或 https:// 开头"
-                        } else {
-                            vm.updateApp { it.copy(githubProxies = normalizeGithubProxyList(listOf(normalized))) }
-                            showProxyInput = false
-                            onToast(if (normalized.isBlank()) "已改为直连" else "加速地址已保存")
-                        }
-                    },
-                ) { Text("保存") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showProxyInput = false }) { Text("取消") }
             },
         )
     }

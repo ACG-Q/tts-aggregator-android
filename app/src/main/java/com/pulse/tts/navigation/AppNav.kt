@@ -24,6 +24,7 @@ import com.pulse.tts.playback.PlaybackController
 import com.pulse.tts.ui.components.PulseTabBar
 import com.pulse.tts.ui.screens.AboutScreen
 import com.pulse.tts.ui.screens.AppearanceScreen
+import com.pulse.tts.ui.screens.GithubProxyScreen
 import com.pulse.tts.ui.screens.HomeScreen
 import com.pulse.tts.ui.screens.LogDetailScreen
 import com.pulse.tts.ui.screens.LogsScreen
@@ -142,7 +143,12 @@ fun AppNav(
                 onOpenVoice = { voicePickerVisible = true },
                 onOpenLanSync = nav::goLanSync,
                 onOpenAppearance = nav::goAppearance,
+                onOpenGithubProxy = nav::goGithubProxy,
                 onOpenMoreSettings = nav::goMoreSettings,
+                onToast = onToast,
+            )
+            is Screen.GithubProxy -> GithubProxyScreen(
+                onBack = { nav.handleBack() },
                 onToast = onToast,
             )
             is Screen.MoreSettings -> MoreSettingsScreen(

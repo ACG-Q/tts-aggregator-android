@@ -18,6 +18,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Animation
 import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Headphones
@@ -56,6 +57,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.pulse.tts.data.CallMode
 import com.pulse.tts.data.UpdateChannel
+import com.pulse.tts.data.githubProxySummary
 import com.pulse.tts.playback.ReadTuning
 import com.pulse.tts.ui.appViewModel
 import com.pulse.tts.ui.components.PulseSubHeader
@@ -93,6 +95,7 @@ fun SettingsScreen(
     onOpenVoice: () -> Unit,
     onOpenLanSync: () -> Unit,
     onOpenAppearance: () -> Unit,
+    onOpenGithubProxy: () -> Unit,
     onOpenMoreSettings: () -> Unit,
     onToast: (String) -> Unit,
 ) {
@@ -295,6 +298,15 @@ fun SettingsScreen(
                             onClick = { showChannelPicker = true },
                         )
                     },
+                )
+                SettingDivider()
+                SettingValueRow(
+                    icon = Icons.Rounded.Cloud,
+                    title = "GitHub 加速",
+                    subtitle = "多个地址按顺序尝试，可测速",
+                    value = githubProxySummary(appSettings.githubProxies.size),
+                    onClick = onOpenGithubProxy,
+                    onTrailingClick = onOpenGithubProxy,
                 )
                 SettingDivider()
                 SettingValueRow(
