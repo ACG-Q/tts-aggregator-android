@@ -30,11 +30,11 @@ class NavViewModelTest {
     fun `多级导航按入栈顺序弹出`() {
         val nav = NavViewModel()
         nav.goSettings()
-        nav.goMoreSettings()
+        nav.goGithubProxy()
         nav.goAbout()
         assertEquals(Screen.About, nav.screen.value)
         assertTrue(nav.handleBack())
-        assertEquals(Screen.MoreSettings, nav.screen.value)
+        assertEquals(Screen.GithubProxy, nav.screen.value)
         assertTrue(nav.handleBack())
         assertEquals(Screen.Settings, nav.screen.value)
         assertTrue(nav.handleBack())

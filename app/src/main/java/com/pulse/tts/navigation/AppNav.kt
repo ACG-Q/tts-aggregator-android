@@ -28,7 +28,6 @@ import com.pulse.tts.ui.screens.GithubProxyScreen
 import com.pulse.tts.ui.screens.HomeScreen
 import com.pulse.tts.ui.screens.LogDetailScreen
 import com.pulse.tts.ui.screens.LogsScreen
-import com.pulse.tts.ui.screens.MoreSettingsScreen
 import com.pulse.tts.ui.screens.NodesScreen
 import com.pulse.tts.ui.screens.PermissionsScreen
 import com.pulse.tts.ui.screens.ReadingScreen
@@ -149,11 +148,6 @@ fun AppNav(
             )
             is Screen.GithubProxy -> GithubProxyScreen(
                 onBack = { nav.handleBack() },
-                onToast = onToast,
-            )
-            is Screen.MoreSettings -> MoreSettingsScreen(
-                onBack = { nav.handleBack() },
-                onOpenAbout = nav::goAbout,
                 onToast = onToast,
             )
             is Screen.Appearance -> AppearanceScreen(
