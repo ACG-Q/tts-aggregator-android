@@ -95,7 +95,7 @@ private enum class SettingsPicker { SLEEP, MODE, CACHE }
 /**
  * 设置首页：全部设置按场景分成 5 组，不再有二级「更多设置」。
  *
- * 分组固定为 朗读与播放 / 节点与网络 / 更新与下载 / 数据与存储 / 外观与交互，
+ * 分组固定为 外观与交互 / 朗读与播放 / 节点与网络 / 数据与存储 / 更新与下载，
  * 隐私说明与关于放在页脚。可选值统一走底部托盘；「检查更新」同时承担主操作与渠道切换：
  * 点击执行检查，长按或点右侧箭头切换渠道。
  */
@@ -207,6 +207,26 @@ fun SettingsScreen(
                 .padding(top = 4.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.Top,
         ) {
+            SettingSection("外观与交互") {
+                SettingValueRow(
+                    icon = Icons.Rounded.Palette,
+                    title = "外观",
+                    subtitle = "主题、动效与触感",
+                    value = themeSummary(appSettings.themeStyle, appSettings.themeSkin),
+                    onClick = onOpenAppearance,
+                    onTrailingClick = onOpenAppearance,
+                )
+                SettingDivider()
+                SettingValueRow(
+                    icon = Icons.Rounded.Lock,
+                    title = "权限",
+                    subtitle = "通知、电池优化与后台运行",
+                    value = permissionBadgeText(permissionStates),
+                    onClick = onOpenPermissions,
+                    onTrailingClick = onOpenPermissions,
+                )
+            }
+
             SettingSection("朗读与播放") {
                 SettingValueRow(
                     icon = Icons.AutoMirrored.Rounded.VolumeUp,
@@ -316,33 +336,6 @@ fun SettingsScreen(
                 )
             }
 
-            SettingSection("更新与下载") {
-                SettingRowLayout(
-                    icon = Icons.Rounded.SystemUpdate,
-                    title = "检查更新",
-                    subtitle = if (updateState.checking) "正在检查更新…"
-                    else "当前版本 v$version",
-                    onClick = { if (!updateState.checking) updateVm.checkManually() },
-                    onLongClick = { showChannelPicker = true },
-                    trailing = {
-                        SettingValueTrailing(
-                            value = channelLabel(appSettings.updateChannel),
-                            highlight = true,
-                            onClick = { showChannelPicker = true },
-                        )
-                    },
-                )
-                SettingDivider()
-                SettingValueRow(
-                    icon = Icons.Rounded.Cloud,
-                    title = "GitHub 加速",
-                    subtitle = "多个地址按顺序尝试，可测速",
-                    value = githubProxySummary(appSettings.githubProxies.size),
-                    onClick = onOpenGithubProxy,
-                    onTrailingClick = onOpenGithubProxy,
-                )
-            }
-
             SettingSection("数据与存储") {
                 SettingValueRow(
                     icon = Icons.Rounded.Storage,
@@ -393,23 +386,30 @@ fun SettingsScreen(
                 )
             }
 
-            SettingSection("外观与交互") {
-                SettingValueRow(
-                    icon = Icons.Rounded.Palette,
-                    title = "外观",
-                    subtitle = "主题、动效与触感",
-                    value = themeSummary(appSettings.themeStyle, appSettings.themeSkin),
-                    onClick = onOpenAppearance,
-                    onTrailingClick = onOpenAppearance,
+            SettingSection("更新与下载") {
+                SettingRowLayout(
+                    icon = Icons.Rounded.SystemUpdate,
+                    title = "检查更新",
+                    subtitle = if (updateState.checking) "正在检查更新…"
+                    else "当前版本 v$version",
+                    onClick = { if (!updateState.checking) updateVm.checkManually() },
+                    onLongClick = { showChannelPicker = true },
+                    trailing = {
+                        SettingValueTrailing(
+                            value = channelLabel(appSettings.updateChannel),
+                            highlight = true,
+                            onClick = { showChannelPicker = true },
+                        )
+                    },
                 )
                 SettingDivider()
                 SettingValueRow(
-                    icon = Icons.Rounded.Lock,
-                    title = "权限",
-                    subtitle = "通知、电池优化与后台运行",
-                    value = permissionBadgeText(permissionStates),
-                    onClick = onOpenPermissions,
-                    onTrailingClick = onOpenPermissions,
+                    icon = Icons.Rounded.Cloud,
+                    title = "GitHub 加速",
+                    subtitle = "多个地址按顺序尝试，可测速",
+                    value = githubProxySummary(appSettings.githubProxies.size),
+                    onClick = onOpenGithubProxy,
+                    onTrailingClick = onOpenGithubProxy,
                 )
             }
 
