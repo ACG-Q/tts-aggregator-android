@@ -144,7 +144,7 @@ fun AppNav(
                 onOpenLanSync = nav::goLanSync,
                 onOpenAppearance = nav::goAppearance,
                 onOpenGithubProxy = nav::goGithubProxy,
-                onOpenMoreSettings = nav::goMoreSettings,
+                onOpenAbout = nav::goAbout,
                 onToast = onToast,
             )
             is Screen.GithubProxy -> GithubProxyScreen(

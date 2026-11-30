@@ -3,6 +3,8 @@ package com.pulse.tts.ui.screens
 import android.content.Context
 import android.content.Intent
 import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -20,12 +22,14 @@ import androidx.compose.material.icons.rounded.Animation
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.FileDownload
+import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Headphones
-import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Science
+import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.SwapHoriz
@@ -33,6 +37,7 @@ import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -46,6 +51,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -57,6 +63,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.pulse.tts.data.CallMode
 import com.pulse.tts.data.UpdateChannel
+import com.pulse.tts.data.exportNodesJson
 import com.pulse.tts.data.githubProxySummary
 import com.pulse.tts.playback.ReadTuning
 import com.pulse.tts.ui.appViewModel
@@ -76,16 +83,20 @@ import com.pulse.tts.ui.theme.themeSummary
 import com.pulse.tts.ui.util.voiceDisplayName
 import com.pulse.tts.viewmodel.SettingsViewModel
 import com.pulse.tts.viewmodel.UpdateViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.time.Instant
 import java.util.Locale
 
 /** 首页自带的选择类托盘，避免多处布尔状态互相覆盖。 */
 private enum class SettingsPicker { SLEEP, MODE, CACHE }
 
 /**
- * 设置首页：只放高频项，低频项收进「更多设置」。
+ * 设置首页：全部设置按场景分成 5 组，不再有二级「更多设置」。
  *
- * 分组固定为 朗读 / 节点与调度 / 外观与权限 / 应用。
- * 可选值统一走底部托盘；「检查更新」同时承担主操作与渠道切换：
+ * 分组固定为 朗读与播放 / 节点与网络 / 更新与下载 / 数据与存储 / 外观与交互，
+ * 隐私说明与关于放在页脚。可选值统一走底部托盘；「检查更新」同时承担主操作与渠道切换：
  * 点击执行检查，长按或点右侧箭头切换渠道。
  */
 @Composable
@@ -96,7 +107,7 @@ fun SettingsScreen(
     onOpenLanSync: () -> Unit,
     onOpenAppearance: () -> Unit,
     onOpenGithubProxy: () -> Unit,
-    onOpenMoreSettings: () -> Unit,
+    onOpenAbout: () -> Unit,
     onToast: (String) -> Unit,
 ) {
     val context = LocalContext.current
@@ -111,10 +122,16 @@ fun SettingsScreen(
     val voiceList by vm.voiceList.collectAsState()
     val cacheBytes by vm.cacheBytes.collectAsState()
     val version = remember { context.appVersion() }
+    val vmNodes by vm.nodes.collectAsState()
+    val logCount by vm.logCount.collectAsState()
+    val importing by vm.importing.collectAsState()
+    val scope = rememberCoroutineScope()
 
     var picker by remember { mutableStateOf<SettingsPicker?>(null) }
     var showChannelPicker by remember { mutableStateOf(false) }
     var showAllChannelConfirm by remember { mutableStateOf(false) }
+    var showPrivacy by remember { mutableStateOf(false) }
+    var showClearLogs by remember { mutableStateOf(false) }
     var permissionStates by remember { mutableStateOf(readPermissionStates(context)) }
 
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -129,12 +146,54 @@ fun SettingsScreen(
     }
     LaunchedEffect(Unit) { permissionStates = readPermissionStates(context) }
 
+    val importLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val raw = withContext(Dispatchers.IO) {
+                    runCatching {
+                        context.contentResolver.openInputStream(uri)
+                            ?.bufferedReader()
+                            ?.use { it.readText() }
+                    }.getOrNull()
+                }
+                if (raw.isNullOrBlank()) {
+                    onToast("文件为空或无法读取")
+                } else {
+                    vm.importNodes(raw, onToast)
+                }
+            }
+        }
+    }
+
+    val exportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        if (uri != null) {
+            val json = exportNodesJson(vmNodes, appSettings, Instant.now().toString())
+            scope.launch {
+                val ok = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val out = context.contentResolver.openOutputStream(uri)
+                            ?: error("无法写入文件")
+                        out.bufferedWriter().use { it.write(json) }
+                    }.isSuccess
+                }
+                onToast(
+                    if (ok) "已导出 ${vmNodes.size} 个节点（不含密钥）"
+                    else "导出失败，请重试",
+                )
+            }
+        }
+    }
+
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             PulseSubHeader(
                 title = "设置",
-                subtitle = "声音、节点与应用",
+                subtitle = "声音、网络与更新",
                 onBack = onBack,
             )
         },
@@ -148,7 +207,7 @@ fun SettingsScreen(
                 .padding(top = 4.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.Top,
         ) {
-            SettingSection("朗读") {
+            SettingSection("朗读与播放") {
                 SettingValueRow(
                     icon = Icons.AutoMirrored.Rounded.VolumeUp,
                     title = "默认声音",
@@ -178,21 +237,6 @@ fun SettingsScreen(
                 )
                 SettingDivider()
                 SettingValueRow(
-                    icon = Icons.Rounded.Storage,
-                    title = "语音缓存",
-                    subtitle = "重复朗读同一段不再请求节点",
-                    value = cacheDaysLabel(appSettings.audioCacheDays),
-                    onClick = {
-                        vm.refreshCacheSize()
-                        picker = SettingsPicker.CACHE
-                    },
-                    onTrailingClick = {
-                        vm.refreshCacheSize()
-                        picker = SettingsPicker.CACHE
-                    },
-                )
-                SettingDivider()
-                SettingValueRow(
                     icon = Icons.Rounded.Bedtime,
                     title = "睡眠定时",
                     subtitle = "到时自动停止播放",
@@ -216,9 +260,18 @@ fun SettingsScreen(
                     checked = appSettings.resume,
                     onCheckedChange = { value -> vm.updateApp { it.copy(resume = value) } },
                 )
+                SettingDivider()
+                SettingValueRow(
+                    icon = Icons.Rounded.Headphones,
+                    title = "系统 TTS 引擎",
+                    subtitle = "已作为系统朗读引擎注册",
+                    value = "已注册",
+                    onClick = { openSystemTtsSettings(context, onToast) },
+                    onTrailingClick = { openSystemTtsSettings(context, onToast) },
+                )
             }
 
-            SettingSection("节点与调度") {
+            SettingSection("节点与网络") {
                 SettingValueRow(
                     icon = Icons.Rounded.SwapHoriz,
                     title = "默认模式",
@@ -263,27 +316,7 @@ fun SettingsScreen(
                 )
             }
 
-            SettingSection("外观与权限") {
-                SettingValueRow(
-                    icon = Icons.Rounded.Palette,
-                    title = "外观",
-                    subtitle = "主题、动效与触感",
-                    value = themeSummary(appSettings.themeStyle, appSettings.themeSkin),
-                    onClick = onOpenAppearance,
-                    onTrailingClick = onOpenAppearance,
-                )
-                SettingDivider()
-                SettingValueRow(
-                    icon = Icons.Rounded.Lock,
-                    title = "权限",
-                    subtitle = "通知、电池优化与后台运行",
-                    value = permissionBadgeText(permissionStates),
-                    onClick = onOpenPermissions,
-                    onTrailingClick = onOpenPermissions,
-                )
-            }
-
-            SettingSection("应用") {
+            SettingSection("更新与下载") {
                 SettingRowLayout(
                     icon = Icons.Rounded.SystemUpdate,
                     title = "检查更新",
@@ -308,13 +341,75 @@ fun SettingsScreen(
                     onClick = onOpenGithubProxy,
                     onTrailingClick = onOpenGithubProxy,
                 )
+            }
+
+            SettingSection("数据与存储") {
+                SettingValueRow(
+                    icon = Icons.Rounded.Storage,
+                    title = "语音缓存",
+                    subtitle = "重复朗读同一段不再请求节点",
+                    value = cacheDaysLabel(appSettings.audioCacheDays),
+                    onClick = {
+                        vm.refreshCacheSize()
+                        picker = SettingsPicker.CACHE
+                    },
+                    onTrailingClick = {
+                        vm.refreshCacheSize()
+                        picker = SettingsPicker.CACHE
+                    },
+                )
                 SettingDivider()
                 SettingValueRow(
-                    icon = Icons.Rounded.Info,
-                    title = "更多设置",
-                    subtitle = "服务、数据与应用信息",
-                    onClick = onOpenMoreSettings,
-                    onTrailingClick = onOpenMoreSettings,
+                    icon = Icons.Rounded.FileDownload,
+                    title = "导入节点",
+                    subtitle = "JSON 含偏好设置，文本清单仅导入节点",
+                    value = if (importing) "导入中…" else "",
+                    onClick = {
+                        if (!importing) importLauncher.launch(arrayOf("application/json", "text/plain"))
+                    },
+                    onTrailingClick = {
+                        if (!importing) importLauncher.launch(arrayOf("application/json", "text/plain"))
+                    },
+                )
+                SettingDivider()
+                SettingValueRow(
+                    icon = Icons.Rounded.FileUpload,
+                    title = "导出配置",
+                    subtitle = "导出节点与偏好设置，不含密钥",
+                    onClick = { exportLauncher.launch("tts-aggregator-config.json") },
+                    onTrailingClick = { exportLauncher.launch("tts-aggregator-config.json") },
+                )
+                SettingDivider()
+                SettingValueRow(
+                    icon = Icons.Rounded.DeleteSweep,
+                    title = "清空调用日志",
+                    subtitle = "删除全部记录，无法恢复",
+                    value = "$logCount 条",
+                    highlight = true,
+                    onClick = { if (logCount > 0) showClearLogs = true else onToast("暂无调用日志") },
+                    onTrailingClick = {
+                        if (logCount > 0) showClearLogs = true else onToast("暂无调用日志")
+                    },
+                )
+            }
+
+            SettingSection("外观与交互") {
+                SettingValueRow(
+                    icon = Icons.Rounded.Palette,
+                    title = "外观",
+                    subtitle = "主题、动效与触感",
+                    value = themeSummary(appSettings.themeStyle, appSettings.themeSkin),
+                    onClick = onOpenAppearance,
+                    onTrailingClick = onOpenAppearance,
+                )
+                SettingDivider()
+                SettingValueRow(
+                    icon = Icons.Rounded.Lock,
+                    title = "权限",
+                    subtitle = "通知、电池优化与后台运行",
+                    value = permissionBadgeText(permissionStates),
+                    onClick = onOpenPermissions,
+                    onTrailingClick = onOpenPermissions,
                 )
             }
 
@@ -325,16 +420,21 @@ fun SettingsScreen(
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                TextButton(onClick = onOpenMoreSettings) {
-                    Icon(
-                        Icons.Rounded.Info,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(14.dp),
-                    )
-                    Spacer(Modifier.width(6.dp))
+                TextButton(onClick = { showPrivacy = true }) {
                     Text(
-                        "Pulse · 版本 $version",
+                        "隐私说明",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Text(
+                    "·",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.outline,
+                )
+                TextButton(onClick = onOpenAbout) {
+                    Text(
+                        "关于 Pulse",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -477,6 +577,37 @@ fun SettingsScreen(
             },
         )
         null -> Unit
+    }
+
+    if (showPrivacy) {
+        AlertDialog(
+            onDismissRequest = { showPrivacy = false },
+            title = { Text("隐私说明") },
+            text = {
+                Text(
+                    "文本仅在本机与所选节点之间传输，不做云端中转。\n\n" +
+                        "导出的配置文件不包含节点密钥；导入时也不会读取或还原密钥。",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { showPrivacy = false }) { Text("知道了") }
+            },
+        )
+    }
+
+    if (showClearLogs) {
+        SettingConfirmSheet(
+            title = "清空调用日志？",
+            message = "将删除全部 $logCount 条记录，此操作不可撤销。",
+            confirmLabel = "清空",
+            destructive = true,
+            onDismiss = { showClearLogs = false },
+            onConfirm = {
+                vm.clearLogs()
+                showClearLogs = false
+                onToast("调用日志已清空")
+            },
+        )
     }
 }
 
