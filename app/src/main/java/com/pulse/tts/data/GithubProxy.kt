@@ -2,7 +2,7 @@ package com.pulse.tts.data
 
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
-/** 内置加速源。[note] 只写稳定属性，不写实测耗时。 */
+/** 内置加速源：只收录长期可用的公共镜像，默认不启用。 */
 data class BuiltInGithubProxy(val url: String, val note: String)
 
 val BUILT_IN_GITHUB_PROXIES: List<BuiltInGithubProxy> = listOf(
