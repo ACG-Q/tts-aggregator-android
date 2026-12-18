@@ -2,6 +2,7 @@ package com.pulse.tts.playback
 
 import android.content.Context
 import android.media.MediaPlayer
+import android.util.Log
 import com.pulse.tts.data.SettingsStore
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
@@ -54,6 +55,7 @@ class PlaybackController(
 
     private var player: MediaPlayer? = null
     private var file: File? = null
+    private var boostedFile: File? = null
     private var ticker: Job? = null
     private var loadJob: Job? = null
     private var sleepJob: Job? = null
@@ -83,18 +85,28 @@ class PlaybackController(
             speed = speed,
         )
         loadJob = scope.launch {
-            val target = withContext(Dispatchers.IO) {
-                val target = if (resumeEnabled) persistentFile() else cacheFile()
-                target.parentFile?.mkdirs()
-                target.writeBytes(bytes)
-                target
+            val boost = settings.appSettings.value.volumeBoost
+            val prepared = withContext(Dispatchers.IO) {
+                val source = if (resumeEnabled) persistentFile() else cacheFile()
+                source.parentFile?.mkdirs()
+                source.writeBytes(bytes)
+                val boosted = if (boost > 1f) {
+                    writeBoostedWav(bytes, boost, tempWavFile()) { error ->
+                        Log.w(TAG, "boost decode failed, fallback to mp3", error)
+                    }
+                } else {
+                    null
+                }
+                PreparedPlayback(source, boosted ?: source, boosted)
             }
             if (!isActive) {
-                target.delete()
+                prepared.source.delete()
+                prepared.boosted?.delete()
                 return@launch
             }
-            file = target
-            runCatching { createPlayer(target) }.onFailure { error ->
+            file = prepared.source
+            boostedFile = prepared.boosted
+            runCatching { createPlayer(prepared.playFile) }.onFailure { error ->
                 _state.update { it.copy(isPlaying = false, error = error.message ?: "播放失败") }
                 releasePlayer(deleteFile = true)
             }
@@ -191,6 +203,7 @@ class PlaybackController(
             target.delete()
             return
         }
+        releasePlayer(deleteFile = false)
         file = target
         _state.value = PlaybackState(
             isActive = true,
@@ -201,13 +214,33 @@ class PlaybackController(
             durationMs = snapshot.durationMs,
             speed = snapshot.speed,
         )
-        runCatching {
-            createPlayer(target, autoPlay = false, startPositionMs = snapshot.positionMs)
-        }.onFailure {
-            settings.clearPlaybackSnapshot()
-            target.delete()
-            file = null
-            _state.value = PlaybackState()
+        loadJob?.cancel()
+        loadJob = scope.launch {
+            val boost = settings.appSettings.value.volumeBoost
+            val boosted = if (boost > 1f) {
+                withContext(Dispatchers.IO) {
+                    runCatching { target.readBytes() }.getOrNull()?.let { bytes ->
+                        writeBoostedWav(bytes, boost, tempWavFile()) { error ->
+                            Log.w(TAG, "boost decode failed, fallback to mp3", error)
+                        }
+                    }
+                }
+            } else {
+                null
+            }
+            if (!isActive || file != target) {
+                boosted?.delete()
+                return@launch
+            }
+            boostedFile = boosted
+            runCatching {
+                createPlayer(boosted ?: target, autoPlay = false, startPositionMs = snapshot.positionMs)
+            }.onFailure {
+                settings.clearPlaybackSnapshot()
+                releasePlayer(deleteFile = true)
+                file = null
+                _state.value = PlaybackState()
+            }
         }
     }
 
@@ -216,7 +249,6 @@ class PlaybackController(
         autoPlay: Boolean = true,
         startPositionMs: Long = 0L,
     ) {
-        releasePlayer(deleteFile = false)
         val p = MediaPlayer()
         player = p
         p.setDataSource(target.absolutePath)
@@ -283,6 +315,9 @@ class PlaybackController(
     private fun cacheFile(): File =
         File(appContext.cacheDir, "tts_play_${System.currentTimeMillis()}.mp3")
 
+    private fun tempWavFile(): File =
+        File(appContext.cacheDir, "tts_boost_${System.nanoTime()}.wav")
+
     private fun applySpeed(p: MediaPlayer, speed: Float) {
         if (p.isPlaying.not() && _state.value.isPlaying.not()) return
         runCatching {
@@ -319,9 +354,22 @@ class PlaybackController(
             runCatching { p.release() }
         }
         player = null
+        boostedFile?.delete()
+        boostedFile = null
         if (deleteFile) {
             file?.delete()
             file = null
         }
     }
+
+    private companion object {
+        const val TAG = "PlaybackController"
+    }
 }
+
+/** 一次播放准备的产物：原始文件与可选的增益临时文件。 */
+private data class PreparedPlayback(
+    val source: File,
+    val playFile: File,
+    val boosted: File?,
+)
