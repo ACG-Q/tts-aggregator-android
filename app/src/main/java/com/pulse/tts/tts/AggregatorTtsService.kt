@@ -45,6 +45,7 @@ class AggregatorTtsService : TextToSpeechService() {
                 appContainer.nodePool.synthesize(text, prefs, onEvent)
             },
             decode = Mp3Decoder::decode,
+            volumeBoost = { appContainer.settings.appSettings.value.volumeBoost },
         )
     }
 

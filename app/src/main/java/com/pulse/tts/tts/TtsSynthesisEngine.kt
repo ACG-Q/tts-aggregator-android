@@ -2,6 +2,7 @@ package com.pulse.tts.tts
 
 import com.pulse.tts.data.SynthesisEvent
 import com.pulse.tts.data.SynthPrefs
+import com.pulse.tts.playback.applyGain
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -48,6 +49,7 @@ internal class TtsSynthesisEngine(
         onEvent: (SynthesisEvent) -> Unit,
     ) -> Result<ByteArray>,
     private val decode: (ByteArray) -> Mp3Decoder.PcmResult,
+    private val volumeBoost: () -> Float = { 1f },
 ) {
 
     private val lock = Any()
@@ -82,7 +84,9 @@ internal class TtsSynthesisEngine(
             }
 
             val pcm = try {
-                decode(bytes)
+                val decoded = decode(bytes)
+                val gain = volumeBoost()
+                if (gain > 1f) decoded.copy(pcm = applyGain(decoded.pcm, gain)) else decoded
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

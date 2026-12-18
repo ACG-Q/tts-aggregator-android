@@ -9,13 +9,15 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import java.io.ByteArrayOutputStream
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
-import kotlin.concurrent.thread
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class TtsSynthesisEngineTest {
@@ -55,6 +57,18 @@ class TtsSynthesisEngineTest {
         override fun error() {
             events += "error"
         }
+    }
+
+    private class ByteRecordingSink : SynthesisSink {
+        val bytes = ByteArrayOutputStream()
+        override val maxChunkSize: Int get() = 2
+        override fun start(sampleRate: Int, channelCount: Int): Boolean = true
+        override fun write(pcm: ByteArray, offset: Int, length: Int): Boolean {
+            bytes.write(pcm, offset, length)
+            return true
+        }
+        override fun done() = Unit
+        override fun error() = Unit
     }
 
     @Test
@@ -343,5 +357,68 @@ class TtsSynthesisEngineTest {
         advanceUntilIdle()
 
         assertEquals(emptyList<String>(), sink.events)
+    }
+
+    @Test
+    fun `音量倍数大于 1 时写入回调的 PCM 被放大`() = runTest {
+        val engine = TtsSynthesisEngine(
+            scope = this,
+            synthesizeAudio = { _, _, _ -> Result.success(byteArrayOf(1)) },
+            decode = {
+                Mp3Decoder.PcmResult(
+                    pcm = byteArrayOf(0xE8.toByte(), 0x03, 0x18, 0xFC.toByte()),
+                    sampleRate = 24000,
+                    channelCount = 1,
+                )
+            },
+            volumeBoost = { 2f },
+        )
+        val sink = ByteRecordingSink()
+
+        engine.synthesize("你好", SynthPrefs(), sink)
+        advanceUntilIdle()
+
+        assertArrayEquals(
+            byteArrayOf(0xD0.toByte(), 0x07, 0x30, 0xF8.toByte()),
+            sink.bytes.toByteArray(),
+        )
+    }
+
+    @Test
+    fun `倍数为 1 时写入回调的 PCM 保持不变`() = runTest {
+        val source = byteArrayOf(0xE8.toByte(), 0x03, 0x18, 0xFC.toByte())
+        val engine = TtsSynthesisEngine(
+            scope = this,
+            synthesizeAudio = { _, _, _ -> Result.success(byteArrayOf(1)) },
+            decode = { Mp3Decoder.PcmResult(source, 24000, 1) },
+            volumeBoost = { 1f },
+        )
+        val sink = ByteRecordingSink()
+
+        engine.synthesize("你好", SynthPrefs(), sink)
+        advanceUntilIdle()
+
+        assertArrayEquals(source, sink.bytes.toByteArray())
+    }
+
+    @Test
+    fun `每次合成开始时读取音量倍数`() = runTest {
+        var gain = 1f
+        val engine = TtsSynthesisEngine(
+            scope = this,
+            synthesizeAudio = { _, _, _ -> Result.success(byteArrayOf(1)) },
+            decode = { Mp3Decoder.PcmResult(byteArrayOf(0xE8.toByte(), 0x03), 24000, 1) },
+            volumeBoost = { gain },
+        )
+        val first = ByteRecordingSink()
+        engine.synthesize("一", SynthPrefs(), first)
+        advanceUntilIdle()
+        gain = 2f
+        val second = ByteRecordingSink()
+        engine.synthesize("二", SynthPrefs(), second)
+        advanceUntilIdle()
+
+        assertArrayEquals(byteArrayOf(0xE8.toByte(), 0x03), first.bytes.toByteArray())
+        assertArrayEquals(byteArrayOf(0xD0.toByte(), 0x07), second.bytes.toByteArray())
     }
 }
