@@ -51,7 +51,10 @@ internal fun decodeAppSettings(json: Json, obj: JsonObject): AppSettings? {
         }
     }
 
-    return settings.copy(githubProxies = normalizeGithubProxyList(settings.githubProxies))
+    return settings.copy(
+        githubProxies = normalizeGithubProxyList(settings.githubProxies),
+        volumeBoost = sanitizeVolumeBoost(settings.volumeBoost),
+    )
 }
 
 /** 从原始 JSON 文本解码应用设置，兼容旧 `theme` 字段。 */

@@ -2,6 +2,7 @@ package com.pulse.tts.data
 
 import com.pulse.tts.BuildConfig
 import kotlinx.serialization.Serializable
+import kotlin.math.roundToInt
 
 /** 明暗样式：只决定界面深浅，不决定视觉风格。 */
 @Serializable
@@ -58,6 +59,8 @@ data class AppSettings(
     val cooldownMinutes: Int = 10,
     val failThreshold: Int = 3,
     val sleepMinutes: Int = 0,
+    /** 播放音量放大倍数，1.0 = 不放大；作用于应用内播放与系统 TTS */
+    val volumeBoost: Float = 1.0f,
     /** 朗读音频缓存保留天数，0 = 关闭 */
     val audioCacheDays: Int = 7,
     val lanSyncAutoAllow: Boolean = false,
@@ -76,4 +79,26 @@ object AppSettingsOptions {
     val FAIL_THRESHOLDS = listOf(2, 3, 5, 10)
     val SLEEP_MINUTES = listOf(0, 15, 30, 60)
     val AUDIO_CACHE_DAYS = listOf(0, 1, 7, 30)
+    const val MIN_VOLUME_BOOST = 1f
+    const val MAX_VOLUME_BOOST = 5f
+    const val VOLUME_BOOST_STEP = 0.25f
+}
+
+/** 把音量倍数夹到支持的范围内；NaN/无穷大回落到 1.0（不放大）。 */
+fun sanitizeVolumeBoost(value: Float): Float {
+    if (!value.isFinite()) return AppSettingsOptions.MIN_VOLUME_BOOST
+    return value.coerceIn(AppSettingsOptions.MIN_VOLUME_BOOST, AppSettingsOptions.MAX_VOLUME_BOOST)
+}
+
+/**
+ * 按 0.25 步长增减倍数，两端夹住。
+ * 先归到步长整数倍再加减，避免连续步进累积浮点误差。
+ */
+fun volumeBoostAfterStep(current: Float, delta: Int): Float {
+    val min = AppSettingsOptions.MIN_VOLUME_BOOST
+    val step = AppSettingsOptions.VOLUME_BOOST_STEP
+    val maxSteps = ((AppSettingsOptions.MAX_VOLUME_BOOST - min) / step).roundToInt()
+    val index = ((sanitizeVolumeBoost(current) - min) / step).roundToInt()
+    val next = (index + delta).coerceIn(0, maxSteps)
+    return min + next * step
 }
