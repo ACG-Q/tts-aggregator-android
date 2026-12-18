@@ -13,6 +13,7 @@ import com.pulse.tts.data.SettingsStore
 import com.pulse.tts.data.Voice
 import com.pulse.tts.data.VoiceRepository
 import com.pulse.tts.data.parseNodeBundle
+import com.pulse.tts.data.volumeBoostAfterStep
 import com.pulse.tts.playback.ReadTuning
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -86,6 +87,10 @@ class SettingsViewModel(
 
     fun stepFailThreshold(delta: Int) = updateApp {
         it.copy(failThreshold = stepOption(it.failThreshold, AppSettingsOptions.FAIL_THRESHOLDS, delta))
+    }
+
+    fun stepVolumeBoost(delta: Int) = updateApp {
+        it.copy(volumeBoost = volumeBoostAfterStep(it.volumeBoost, delta))
     }
 
     /**

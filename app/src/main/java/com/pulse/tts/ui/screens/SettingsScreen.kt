@@ -66,6 +66,7 @@ import com.pulse.tts.data.UpdateChannel
 import com.pulse.tts.data.exportNodesJson
 import com.pulse.tts.data.githubProxySummary
 import com.pulse.tts.playback.ReadTuning
+import com.pulse.tts.playback.volumeBoostLabel
 import com.pulse.tts.ui.appViewModel
 import com.pulse.tts.ui.components.PulseSubHeader
 import com.pulse.tts.ui.components.SettingConfirmSheet
@@ -254,6 +255,15 @@ fun SettingsScreen(
                     value = ReadTuning.pitchLabel(synth.pitch),
                     onDecrease = { vm.stepPitch(-1) },
                     onIncrease = { vm.stepPitch(1) },
+                )
+                SettingDivider()
+                SettingStepperRow(
+                    icon = Icons.AutoMirrored.Rounded.VolumeUp,
+                    title = "音量放大",
+                    subtitle = "在系统媒体音量之上再放大",
+                    value = volumeBoostLabel(appSettings.volumeBoost),
+                    onDecrease = { vm.stepVolumeBoost(-1) },
+                    onIncrease = { vm.stepVolumeBoost(1) },
                 )
                 SettingDivider()
                 SettingValueRow(
