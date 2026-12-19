@@ -34,9 +34,19 @@ class AudioGainTest {
 
     @Test
     fun `峰值被软限幅且不超过 16 位上限`() {
-        val out = samplesOf(applyGain(pcmOf(20000, -20000, 32767, -32768), 5f))
-        assertTrue(out.all { it in -32768..32767 })
-        assertTrue(out.all { kotlin.math.abs(it) > 30000 })
+        for (multiplier in listOf(5f, 10f)) {
+            val out = samplesOf(applyGain(pcmOf(20000, -20000, 32767, -32768), multiplier))
+            assertTrue(out.all { it in -32767..32767 })
+            assertTrue(out.all { kotlin.math.abs(it) > 30000 })
+        }
+    }
+
+    @Test
+    fun `10 倍时峰值仍不溢出且正负对称`() {
+        val out = samplesOf(applyGain(pcmOf(12345, -12345, 30000, -30000), 10f))
+        assertEquals(out[0], -out[1])
+        assertEquals(out[2], -out[3])
+        assertTrue(out.all { it in -32767..32767 })
     }
 
     @Test
@@ -102,5 +112,6 @@ class AudioGainTest {
         assertEquals("1.25×", volumeBoostLabel(1.25f))
         assertEquals("2.5×", volumeBoostLabel(2.5f))
         assertEquals("5.0×", volumeBoostLabel(5f))
+        assertEquals("10.0×", volumeBoostLabel(10f))
     }
 }

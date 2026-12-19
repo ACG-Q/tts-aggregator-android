@@ -80,7 +80,7 @@ object AppSettingsOptions {
     val SLEEP_MINUTES = listOf(0, 15, 30, 60)
     val AUDIO_CACHE_DAYS = listOf(0, 1, 7, 30)
     const val MIN_VOLUME_BOOST = 1f
-    const val MAX_VOLUME_BOOST = 5f
+    const val MAX_VOLUME_BOOST = 10f
     const val VOLUME_BOOST_STEP = 0.25f
 }
 

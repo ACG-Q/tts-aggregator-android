@@ -21,7 +21,8 @@ class VolumeBoostSettingsTest {
         assertEquals(1f, sanitizeVolumeBoost(Float.NaN), 0f)
         assertEquals(1f, sanitizeVolumeBoost(Float.POSITIVE_INFINITY), 0f)
         assertEquals(1f, sanitizeVolumeBoost(0.5f), 0f)
-        assertEquals(5f, sanitizeVolumeBoost(99f), 0f)
+        assertEquals(10f, sanitizeVolumeBoost(99f), 0f)
+        assertEquals(10f, sanitizeVolumeBoost(10f), 0f)
         assertEquals(2.25f, sanitizeVolumeBoost(2.25f), 0f)
     }
 
@@ -29,8 +30,12 @@ class VolumeBoostSettingsTest {
     fun `步进按 0_25 增减并在边界夹住`() {
         assertEquals(1f, volumeBoostAfterStep(1f, -1), 0f)
         assertEquals(1.25f, volumeBoostAfterStep(1f, 1), 0f)
-        assertEquals(5f, volumeBoostAfterStep(5f, 1), 0f)
+        assertEquals(5.25f, volumeBoostAfterStep(5f, 1), 0f)
         assertEquals(4.75f, volumeBoostAfterStep(5f, -1), 0f)
+        assertEquals(10f, volumeBoostAfterStep(10f, 1), 0f)
+        assertEquals(9.75f, volumeBoostAfterStep(10f, -1), 0f)
+        assertEquals(10f, volumeBoostAfterStep(9.75f, 1), 0f)
+        assertEquals(1f, volumeBoostAfterStep(1.25f, -1), 0f)
     }
 
     @Test
@@ -52,7 +57,7 @@ class VolumeBoostSettingsTest {
     fun `JSON 中的越界倍数读取时被夹紧`() {
         val high = decodeAppSettings(json, """{"volumeBoost":42.0}""")
         val low = decodeAppSettings(json, """{"volumeBoost":0.1}""")
-        assertEquals(5f, high?.volumeBoost ?: -1f, 0f)
+        assertEquals(10f, high?.volumeBoost ?: -1f, 0f)
         assertEquals(1f, low?.volumeBoost ?: -1f, 0f)
     }
 
