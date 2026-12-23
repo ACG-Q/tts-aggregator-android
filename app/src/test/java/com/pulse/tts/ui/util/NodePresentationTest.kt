@@ -1,5 +1,6 @@
 package com.pulse.tts.ui.util
 
+import com.pulse.tts.data.CallMode
 import com.pulse.tts.data.TtsNode
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -81,6 +82,49 @@ class NodePresentationTest {
         assertEquals("主用", node().badgeLabel(now, isPrimary = true))
         assertEquals("成员", node().badgeLabel(now, isGroupMember = true))
         assertEquals("备用", node().badgeLabel(now))
+    }
+
+    @Test
+    fun statusBadge_prefersDisabledThenCooldownThenFailureThenUntested() {
+        assertEquals(
+            "停用",
+            node(disabled = true, cooldownUntil = now + 60_000, health = TtsNode.Health.FAIL)
+                .statusBadge(now),
+        )
+        assertEquals(
+            "冷却",
+            node(cooldownUntil = now + 60_000, health = TtsNode.Health.FAIL).statusBadge(now),
+        )
+        assertEquals("异常", node(health = TtsNode.Health.FAIL).statusBadge(now))
+        assertEquals("未测试", node(health = TtsNode.Health.UNKNOWN).statusBadge(now))
+        assertEquals(null, node().statusBadge(now))
+        assertEquals(null, node(cooldownUntil = now - 1).statusBadge(now))
+        assertEquals(null, node(cooldownUntil = now).statusBadge(now))
+        assertEquals("冷却", node(cooldownUntil = now + 1).statusBadge(now))
+    }
+
+    @Test
+    fun roleLabel_autoMode_onlyMarksCurrentAsPrimary() {
+        assertEquals("首选", roleLabel(CallMode.AUTO, isCurrent = true, inGroup = false))
+        assertEquals("首选", roleLabel(CallMode.AUTO, isCurrent = true, inGroup = true))
+        assertEquals(null, roleLabel(CallMode.AUTO, isCurrent = false, inGroup = false))
+        assertEquals(null, roleLabel(CallMode.AUTO, isCurrent = false, inGroup = true))
+    }
+
+    @Test
+    fun roleLabel_groupMode_distinguishesCurrentPollingAndOutsidePool() {
+        assertEquals("本轮", roleLabel(CallMode.GROUP, isCurrent = true, inGroup = true))
+        assertEquals("轮询中", roleLabel(CallMode.GROUP, isCurrent = false, inGroup = true))
+        assertEquals(null, roleLabel(CallMode.GROUP, isCurrent = true, inGroup = false))
+        assertEquals(null, roleLabel(CallMode.GROUP, isCurrent = false, inGroup = false))
+    }
+
+    @Test
+    fun roleLabel_manualMode_onlyMarksCurrentSelection() {
+        assertEquals("当前手选", roleLabel(CallMode.MANUAL, isCurrent = true, inGroup = false))
+        assertEquals("当前手选", roleLabel(CallMode.MANUAL, isCurrent = true, inGroup = true))
+        assertEquals(null, roleLabel(CallMode.MANUAL, isCurrent = false, inGroup = false))
+        assertEquals(null, roleLabel(CallMode.MANUAL, isCurrent = false, inGroup = true))
     }
 
     @Test

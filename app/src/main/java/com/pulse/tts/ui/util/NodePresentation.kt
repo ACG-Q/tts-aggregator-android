@@ -1,5 +1,6 @@
 package com.pulse.tts.ui.util
 
+import com.pulse.tts.data.CallMode
 import com.pulse.tts.data.TtsNode
 import java.util.Locale
 
@@ -82,4 +83,34 @@ fun TtsNode.badgeLabel(
     isPrimary -> "主用"
     isGroupMember -> "成员"
     else -> "备用"
+}
+
+/** 节点状态徽标；正常可用时返回 null。 */
+fun TtsNode.statusBadge(now: Long = System.currentTimeMillis()): String? =
+    when (uiState(now)) {
+        NodeState.DISABLED -> "停用"
+        NodeState.COOLING -> "冷却"
+        NodeState.FAILED -> "异常"
+        NodeState.UNTESTED -> "未测试"
+        NodeState.AVAILABLE -> null
+    }
+
+/**
+ * 节点在调用模式中的角色标签；不承担角色时返回 null。
+ *
+ * @param mode 当前调用模式：
+ * - [CallMode.AUTO]：仅当前节点显示「首选」，与是否在组内无关；
+ * - [CallMode.GROUP]：先按 inGroup 限定组池，池内当前节点显示「本轮」，其余池内节点显示「轮询中」；
+ * - [CallMode.MANUAL]：仅当前节点显示「当前手选」，与是否在组内无关。
+ * @param isCurrent 该节点是否为当前选中/正在使用的节点。
+ * @param inGroup 该节点是否属于当前按组调用模式的组池。
+ */
+fun roleLabel(mode: CallMode, isCurrent: Boolean, inGroup: Boolean): String? = when (mode) {
+    CallMode.AUTO -> if (isCurrent) "首选" else null
+    CallMode.GROUP -> when {
+        !inGroup -> null
+        isCurrent -> "本轮"
+        else -> "轮询中"
+    }
+    CallMode.MANUAL -> if (isCurrent) "当前手选" else null
 }
