@@ -61,4 +61,61 @@ class PoolConfigLogicTest {
             PoolConfig(mode = CallMode.GROUP, groupIds = emptyList()).recordGroupSuccess("a").groupLastId,
         )
     }
+
+    @Test
+    fun `删除节点后移出轮询池并保留其他成员顺序`() {
+        val cfg = PoolConfig(mode = CallMode.GROUP, groupIds = listOf("a", "b", "c", "d"))
+        val result = cfg.withoutNodes(listOf("b", "d"))
+        assertEquals(listOf("a", "c"), result.groupIds)
+    }
+
+    @Test
+    fun `删除当前手选节点后清空手选并清零失败计数`() {
+        val cfg = PoolConfig(
+            mode = CallMode.MANUAL,
+            groupIds = listOf("a", "b"),
+            manualId = "a",
+            manualFailCount = 2,
+            groupLastId = "a",
+        )
+        val result = cfg.withoutNodes(listOf("a"))
+        assertNull(result.manualId)
+        assertEquals(0, result.manualFailCount)
+        assertEquals(listOf("b"), result.groupIds)
+        assertNull(result.groupLastId)
+    }
+
+    @Test
+    fun `删除非手选节点不影响手选配置`() {
+        val cfg = PoolConfig(
+            mode = CallMode.MANUAL,
+            groupIds = listOf("a", "b"),
+            manualId = "a",
+            manualFailCount = 2,
+            groupLastId = "b",
+        )
+        val result = cfg.withoutNodes(listOf("b"))
+        assertEquals("a", result.manualId)
+        assertEquals(2, result.manualFailCount)
+        assertNull(result.groupLastId)
+    }
+
+    @Test
+    fun `删除节点仅清理指向被删节点的轮询游标`() {
+        val cfg = PoolConfig(mode = CallMode.GROUP, groupIds = listOf("a", "b", "c"), groupLastId = "a")
+        assertEquals("a", cfg.withoutNodes(listOf("c")).groupLastId)
+        assertNull(cfg.withoutNodes(listOf("a")).groupLastId)
+    }
+
+    @Test
+    fun `空删除集合返回配置不变`() {
+        val cfg = PoolConfig(
+            mode = CallMode.GROUP,
+            groupIds = listOf("a", "b"),
+            manualId = "a",
+            manualFailCount = 1,
+            groupLastId = "b",
+        )
+        assertEquals(cfg, cfg.withoutNodes(emptyList()))
+    }
 }

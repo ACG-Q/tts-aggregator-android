@@ -9,9 +9,10 @@ class NodeOrderTest {
         id: String,
         health: TtsNode.Health = TtsNode.Health.OK,
         lastChecked: Long = 0,
+        baseUrl: String = "http://$id",
     ) = TtsNode(
         id = id,
-        baseUrl = "http://$id",
+        baseUrl = baseUrl,
         health = health,
         lastChecked = lastChecked,
     )
@@ -43,5 +44,20 @@ class NodeOrderTest {
 
         assertEquals(listOf("d", "c", "a", "b"), result.map { it.id })
         assertEquals(4, result.size)
+    }
+
+    @Test
+    fun `upsert 按 baseUrl 去重并替换旧 id`() {
+        val list = listOf(
+            node("old", baseUrl = "http://dup"),
+            node("b", TtsNode.Health.UNKNOWN, 900),
+            node("c", TtsNode.Health.OK, 300),
+        )
+
+        val updated = node("new", TtsNode.Health.OK, 500).copy(baseUrl = "http://dup")
+        val result = list.withUpserted(updated)
+
+        assertEquals(listOf("new", "c", "b"), result.map { it.id })
+        assertEquals(3, result.size)
     }
 }

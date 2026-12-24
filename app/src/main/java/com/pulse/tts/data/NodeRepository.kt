@@ -19,6 +19,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.builtins.ListSerializer
 import java.io.File
+import java.util.UUID
 
 /**
  * 节点仓库：节点 CRUD + 探测编排。
@@ -150,8 +151,11 @@ class NodeRepository(
         apiKey: String? = null,
         group: String = "默认",
     ): TtsNode {
+        val normalized = baseUrl.removeTrailingSlash()
+        val existingId = _nodes.value.firstOrNull { it.baseUrl == normalized }?.id
         val node = TtsNode(
-            baseUrl = baseUrl.removeTrailingSlash(),
+            id = existingId ?: UUID.randomUUID().toString(),
+            baseUrl = normalized,
             label = label,
             group = group,
             apiKey = apiKey,
@@ -164,15 +168,21 @@ class NodeRepository(
 
     /** 批量纯保存（单事务，万级节点一次写完） */
     fun saveRawBatch(entries: List<NodeDraft>) {
-        val nodes = entries.map { draft ->
+        val existingIds = _nodes.value.associate { it.baseUrl to it.id }
+        val assignedIds = mutableMapOf<String, String>()
+        val built = entries.map { draft ->
+            val url = draft.url.removeTrailingSlash()
             TtsNode(
-                baseUrl = draft.url.removeTrailingSlash(),
+                id = existingIds[url] ?: assignedIds.getOrPut(url) { UUID.randomUUID().toString() },
+                baseUrl = url,
                 label = draft.label,
                 apiKey = draft.apiKey,
                 group = draft.group,
                 health = TtsNode.Health.UNKNOWN,
             )
         }
+        // 同批次重复 URL 保留后者覆盖前者，避免同一 URL 出现多个 id
+        val nodes = built.associateBy { it.baseUrl }.values.toList()
         store.insertOrUpdateAll(nodes)
         _nodes.update { current -> nodes.fold(current) { acc, n -> acc.withUpserted(n) } }
     }
@@ -300,4 +310,4 @@ internal val NodeOrder: Comparator<TtsNode> =
 
 /** 本地增量更新列表，避免每次写入都重读全表。 */
 internal fun List<TtsNode>.withUpserted(node: TtsNode): List<TtsNode> =
-    (filterNot { it.id == node.id } + node).sortedWith(NodeOrder)
+    (filterNot { it.id == node.id || it.baseUrl == node.baseUrl } + node).sortedWith(NodeOrder)

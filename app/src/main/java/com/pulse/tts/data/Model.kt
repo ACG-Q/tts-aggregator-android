@@ -149,6 +149,18 @@ data class PoolConfig(
 fun PoolConfig.recordGroupSuccess(nodeId: String): PoolConfig =
     if (mode == CallMode.GROUP && nodeId in groupIds) copy(groupLastId = nodeId) else this
 
+/** 删除节点后清理调度配置：移除池成员、失效手选及计数、失效轮询游标。 */
+fun PoolConfig.withoutNodes(deletedIds: Collection<String>): PoolConfig {
+    if (deletedIds.isEmpty()) return this
+    val manualRemoved = manualId in deletedIds
+    return copy(
+        groupIds = groupIds.filterNot { it in deletedIds },
+        manualId = if (manualRemoved) null else manualId,
+        manualFailCount = if (manualRemoved) 0 else manualFailCount,
+        groupLastId = groupLastId?.takeIf { it !in deletedIds },
+    )
+}
+
 /** 语音参数（持久化，作用于朗读与系统 TTS） */
 @Serializable
 data class SynthSettings(

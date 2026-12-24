@@ -12,6 +12,7 @@ import com.pulse.tts.data.NodeRepository
 import com.pulse.tts.data.SettingsStore
 import com.pulse.tts.data.TtsNode
 import com.pulse.tts.data.parseNodeImport
+import com.pulse.tts.data.withoutNodes
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -69,6 +70,7 @@ class NodesViewModel(
         viewModelScope.launch(Dispatchers.IO) {
             val message = try {
                 repo.delete(listOf(id))
+                settings.updatePoolConfig { it.withoutNodes(listOf(id)) }
                 "节点已删除"
             } catch (e: Exception) {
                 Log.w(TAG, "deleteNode failed", e)
@@ -212,13 +214,7 @@ class NodesViewModel(
         if (ids.isEmpty()) return onDone("先勾选节点")
         viewModelScope.launch(Dispatchers.IO) {
             val message = try {
-                settings.updatePoolConfig { config ->
-                    config.copy(
-                        groupIds = config.groupIds.filterNot { it in ids },
-                        manualId = config.manualId?.takeIf { it !in ids },
-                        manualFailCount = if (config.manualId in ids) 0 else config.manualFailCount,
-                    )
-                }
+                settings.updatePoolConfig { it.withoutNodes(ids) }
                 repo.delete(ids)
                 "已删除 ${ids.size} 个节点"
             } catch (e: Exception) {
