@@ -67,13 +67,38 @@ class NodesViewModel(
     }
 
     fun deleteNode(id: String, onDone: (String) -> Unit) {
+        deleteNodesWithConfigCleanup(
+            ids = listOf(id),
+            successMessage = "节点已删除",
+            configFailedMessage = "节点已删除，但调度配置清理失败",
+            logTag = "deleteNode",
+            onDone = onDone,
+        )
+    }
+
+    /**
+     * 先删库，成功后再清理调度配置。
+     * 删库失败仅报“删除失败”；删库成功但配置清理失败时仍提示已删除，并单独记录日志说明配置未清理。
+     */
+    private fun deleteNodesWithConfigCleanup(
+        ids: Collection<String>,
+        successMessage: String,
+        configFailedMessage: String,
+        logTag: String,
+        onDone: (String) -> Unit,
+    ) {
         viewModelScope.launch(Dispatchers.IO) {
             val message = try {
-                repo.delete(listOf(id))
-                settings.updatePoolConfig { it.withoutNodes(listOf(id)) }
-                "节点已删除"
+                repo.delete(ids)
+                try {
+                    settings.updatePoolConfig { it.withoutNodes(ids) }
+                    successMessage
+                } catch (e: Exception) {
+                    Log.w(TAG, "$logTag config cleanup failed", e)
+                    configFailedMessage
+                }
             } catch (e: Exception) {
-                Log.w(TAG, "deleteNode failed", e)
+                Log.w(TAG, "$logTag failed", e)
                 "删除失败：${e.message ?: "未知错误"}"
             }
             withContext(Dispatchers.Main) { onDone(message) }
@@ -212,17 +237,13 @@ class NodesViewModel(
 
     fun deleteNodes(ids: Collection<String>, onDone: (String) -> Unit) {
         if (ids.isEmpty()) return onDone("先勾选节点")
-        viewModelScope.launch(Dispatchers.IO) {
-            val message = try {
-                settings.updatePoolConfig { it.withoutNodes(ids) }
-                repo.delete(ids)
-                "已删除 ${ids.size} 个节点"
-            } catch (e: Exception) {
-                Log.w(TAG, "deleteNodes failed", e)
-                "删除失败：${e.message ?: "未知错误"}"
-            }
-            withContext(Dispatchers.Main) { onDone(message) }
-        }
+        deleteNodesWithConfigCleanup(
+            ids = ids,
+            successMessage = "已删除 ${ids.size} 个节点",
+            configFailedMessage = "已删除 ${ids.size} 个节点，但调度配置清理失败",
+            logTag = "deleteNodes",
+            onDone = onDone,
+        )
     }
 
     fun setDisabledBatch(ids: Collection<String>, disabled: Boolean, onDone: (String) -> Unit) {

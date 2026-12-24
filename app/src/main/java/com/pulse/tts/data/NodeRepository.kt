@@ -144,45 +144,30 @@ class NodeRepository(
         _nodes.update { it.withUpserted(updated) }
     }
 
-    /** 纯保存：任意链接直接入库，不做网络请求。 */
+    /** 纯保存：任意链接直接入库，不做网络请求；重复 URL 保留原节点运行期状态。 */
     fun saveRaw(
         baseUrl: String,
         label: String = "",
         apiKey: String? = null,
         group: String = "默认",
     ): TtsNode {
-        val normalized = baseUrl.removeTrailingSlash()
-        val existingId = _nodes.value.firstOrNull { it.baseUrl == normalized }?.id
-        val node = TtsNode(
-            id = existingId ?: UUID.randomUUID().toString(),
-            baseUrl = normalized,
+        val existing = _nodes.value.firstOrNull { it.baseUrl == baseUrl.removeTrailingSlash() }
+        val node = mergeSavedNode(
+            existing = existing,
+            url = baseUrl,
             label = label,
-            group = group,
             apiKey = apiKey,
-            health = TtsNode.Health.UNKNOWN,
+            group = group,
         )
         store.insertOrUpdate(node)
         _nodes.update { it.withUpserted(node) }
         return node
     }
 
-    /** 批量纯保存（单事务，万级节点一次写完） */
+    /** 批量纯保存（单事务，万级节点一次写完）；已有 URL 保留运行期状态，批内重复 URL 后者覆盖前者。 */
     fun saveRawBatch(entries: List<NodeDraft>) {
-        val existingIds = _nodes.value.associate { it.baseUrl to it.id }
-        val assignedIds = mutableMapOf<String, String>()
-        val built = entries.map { draft ->
-            val url = draft.url.removeTrailingSlash()
-            TtsNode(
-                id = existingIds[url] ?: assignedIds.getOrPut(url) { UUID.randomUUID().toString() },
-                baseUrl = url,
-                label = draft.label,
-                apiKey = draft.apiKey,
-                group = draft.group,
-                health = TtsNode.Health.UNKNOWN,
-            )
-        }
-        // 同批次重复 URL 保留后者覆盖前者，避免同一 URL 出现多个 id
-        val nodes = built.associateBy { it.baseUrl }.values.toList()
+        if (entries.isEmpty()) return
+        val nodes = mergeSavedNodes(existing = _nodes.value, drafts = entries)
         store.insertOrUpdateAll(nodes)
         _nodes.update { current -> nodes.fold(current) { acc, n -> acc.withUpserted(n) } }
     }
@@ -311,3 +296,62 @@ internal val NodeOrder: Comparator<TtsNode> =
 /** 本地增量更新列表，避免每次写入都重读全表。 */
 internal fun List<TtsNode>.withUpserted(node: TtsNode): List<TtsNode> =
     (filterNot { it.id == node.id || it.baseUrl == node.baseUrl } + node).sortedWith(NodeOrder)
+
+/**
+ * 按 URL 合并一条待保存节点。
+ * 已有节点以原对象为基准，只更新本次提供的元信息，保留 id、健康度、冷却、禁用、测速等运行期状态。
+ * 不存在时生成新 id 与新节点（health = UNKNOWN）。
+ */
+internal fun mergeSavedNode(
+    existing: TtsNode?,
+    url: String,
+    label: String,
+    apiKey: String?,
+    group: String,
+    newId: () -> String = { UUID.randomUUID().toString() },
+): TtsNode {
+    val normalized = url.removeTrailingSlash()
+    if (existing != null) {
+        return existing.copy(
+            baseUrl = normalized,
+            label = label.ifBlank { existing.label },
+            group = group.ifBlank { existing.group },
+            apiKey = apiKey ?: existing.apiKey,
+        )
+    }
+    return TtsNode(
+        id = newId(),
+        baseUrl = normalized,
+        label = label,
+        group = group,
+        apiKey = apiKey,
+        health = TtsNode.Health.UNKNOWN,
+    )
+}
+
+/**
+ * 批量合并待保存节点：已有 URL 复用原节点并保留运行期状态；
+ * 同一批内重复 URL 后出现者在前一次合并结果上继续合并（共用同一 id），最终按 URL 去重。
+ * 返回顺序与各 URL 首次出现的顺序一致。
+ */
+internal fun mergeSavedNodes(
+    existing: List<TtsNode>,
+    drafts: List<NodeDraft>,
+    newId: () -> String = { UUID.randomUUID().toString() },
+): List<TtsNode> {
+    val existingByUrl = existing.associateBy { it.baseUrl }
+    val mergedByUrl = LinkedHashMap<String, TtsNode>()
+    drafts.forEach { draft ->
+        val url = draft.url.removeTrailingSlash()
+        val base = mergedByUrl[url] ?: existingByUrl[url]
+        mergedByUrl[url] = mergeSavedNode(
+            existing = base,
+            url = url,
+            label = draft.label,
+            apiKey = draft.apiKey,
+            group = draft.group,
+            newId = newId,
+        )
+    }
+    return mergedByUrl.values.toList()
+}

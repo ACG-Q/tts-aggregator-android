@@ -108,6 +108,22 @@ class PoolConfigLogicTest {
     }
 
     @Test
+    fun `手选为空时删除其他节点清零残留失败计数`() {
+        val cfg = PoolConfig(
+            mode = CallMode.AUTO,
+            groupIds = listOf("a", "b"),
+            manualId = null,
+            manualFailCount = 2,
+            groupLastId = "b",
+        )
+        val result = cfg.withoutNodes(listOf("a"))
+        assertNull(result.manualId)
+        assertEquals(0, result.manualFailCount)
+        assertEquals(listOf("b"), result.groupIds)
+        assertEquals("b", result.groupLastId)
+    }
+
+    @Test
     fun `空删除集合返回配置不变`() {
         val cfg = PoolConfig(
             mode = CallMode.GROUP,
