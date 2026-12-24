@@ -1,39 +1,48 @@
 package com.pulse.tts.data
 
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
-
 /**
- * 节点健康状态归并：所有失败/成功计数都在互斥锁内“读最新 → 计算 → 写回”，
- * 避免并发合成时读改写丢计数。
+ * 节点健康状态归并：通过 [update] 在仓库写锁内“读最新 → 计算 → 写回”，
+ * 避免并发合成与探测合并时读改写丢计数或覆盖最新状态。
+ *
+ * 冷却采用半开语义：冷却截止时间已过（`cooldownUntil in 1..now`）后的下一次失败
+ * 从 0 重新累计失败次数并清掉过期冷却，重新达到阈值才会再次进入冷却。
+ *
+ * [update] 必须同步执行 [transform] 并返回更新后的节点（节点不存在返回 null），
+ * 且 [transform] 内不得挂起或回调仓库其他写方法。
  */
 internal class NodeHealthRegistry(
-    private val read: (String) -> TtsNode?,
-    private val write: (TtsNode) -> Unit,
+    private val update: (id: String, transform: (TtsNode) -> TtsNode) -> TtsNode?,
     private val clock: () -> Long = System::currentTimeMillis,
     private val failThreshold: () -> Int = { COOLDOWN_AFTER_FAILURES },
     private val cooldownMs: () -> Long = { COOLDOWN_MS },
 ) {
 
-    private val mutex = Mutex()
-
-    suspend fun onSuccess(node: TtsNode) {
-        mutex.withLock {
-            val current = read(node.id) ?: node
+    fun onSuccess(node: TtsNode) {
+        update(node.id) { current ->
             if (current.failCount != 0 || current.cooldownUntil != 0L) {
-                write(current.copy(failCount = 0, cooldownUntil = 0))
+                current.copy(failCount = 0, cooldownUntil = 0)
+            } else {
+                current
             }
         }
     }
 
-    suspend fun onFailure(node: TtsNode, mode: CallMode): AttemptState = mutex.withLock {
-        val current = read(node.id) ?: node
-        val failCount = current.failCount + 1
-        val triggeredCooldown = mode != CallMode.MANUAL && failCount >= failThreshold()
-        val cooldownUntil =
-            if (triggeredCooldown) clock() + cooldownMs() else current.cooldownUntil
-        write(current.copy(failCount = failCount, cooldownUntil = cooldownUntil))
-        AttemptState(failCount, cooldownUntil, triggeredCooldown)
+    fun onFailure(node: TtsNode, mode: CallMode): AttemptState {
+        val now = clock()
+        var state = AttemptState(0, 0, false)
+        val updated = update(node.id) { current ->
+            val expired = current.cooldownUntil in 1..now
+            val failCount = (if (expired) 0 else current.failCount) + 1
+            val triggeredCooldown = mode != CallMode.MANUAL && failCount >= failThreshold()
+            val cooldownUntil = when {
+                triggeredCooldown -> now + cooldownMs()
+                expired -> 0L
+                else -> current.cooldownUntil
+            }
+            state = AttemptState(failCount, cooldownUntil, triggeredCooldown)
+            current.copy(failCount = failCount, cooldownUntil = cooldownUntil)
+        }
+        return if (updated == null) AttemptState(0, 0, false) else state
     }
 
     companion object {

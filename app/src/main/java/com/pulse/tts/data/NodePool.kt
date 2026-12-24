@@ -31,8 +31,7 @@ class NodePool(
 ) {
 
     private val health = NodeHealthRegistry(
-        read = repo::get,
-        write = repo::upsert,
+        update = repo::updateNode,
         failThreshold = { settings.appSettings.value.failThreshold },
         cooldownMs = { settings.appSettings.value.cooldownMinutes * 60_000L },
     )

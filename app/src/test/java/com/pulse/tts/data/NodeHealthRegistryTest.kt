@@ -28,8 +28,14 @@ class NodeHealthRegistryTest {
         store: MutableMap<String, TtsNode>,
         clock: () -> Long = { 1000L },
     ) = NodeHealthRegistry(
-        read = { store[it] },
-        write = { store[it.id] = it },
+        update = { id, transform ->
+            synchronized(store) {
+                val cur = store[id] ?: return@synchronized null
+                val next = transform(cur)
+                if (next != cur) store[id] = next
+                next
+            }
+        },
         clock = clock,
     )
 
@@ -56,8 +62,14 @@ class NodeHealthRegistryTest {
     fun `自定义阈值与冷却时长生效`() = runTest {
         val store = mutableMapOf("n" to node())
         val reg = NodeHealthRegistry(
-            read = { store[it] },
-            write = { store[it.id] = it },
+            update = { id, transform ->
+                synchronized(store) {
+                    val cur = store[id] ?: return@synchronized null
+                    val next = transform(cur)
+                    if (next != cur) store[id] = next
+                    next
+                }
+            },
             clock = { 1000L },
             failThreshold = { 2 },
             cooldownMs = { 60_000L },
@@ -109,5 +121,55 @@ class NodeHealthRegistryTest {
         }
 
         assertEquals(5, store.getValue("n").failCount)
+    }
+
+    @Test
+    fun `冷却到期后失败从 1 重新计数`() = runTest {
+        val store = mutableMapOf("n" to node(failCount = 3, cooldownUntil = 500))
+        val reg = registry(store)
+        val snapshot = store.getValue("n")
+
+        val first = reg.onFailure(snapshot, CallMode.AUTO)
+        assertEquals(1, first.failCount)
+        assertEquals(0L, first.cooldownUntil)
+        assertFalse(first.triggeredCooldown)
+        assertEquals(1, store.getValue("n").failCount)
+        assertEquals(0L, store.getValue("n").cooldownUntil)
+
+        val second = reg.onFailure(snapshot, CallMode.AUTO)
+        assertFalse(second.triggeredCooldown)
+        assertEquals(2, second.failCount)
+
+        val third = reg.onFailure(snapshot, CallMode.AUTO)
+        assertTrue(third.triggeredCooldown)
+        assertEquals(3, third.failCount)
+        assertEquals(1000L + 10 * 60 * 1000L, third.cooldownUntil)
+        assertEquals(3, store.getValue("n").failCount)
+        assertEquals(third.cooldownUntil, store.getValue("n").cooldownUntil)
+    }
+
+    @Test
+    fun `冷却未到期时失败不清零计数`() = runTest {
+        val store = mutableMapOf("n" to node(failCount = 2, cooldownUntil = 2000))
+        val reg = registry(store)
+        val snapshot = store.getValue("n")
+
+        val third = reg.onFailure(snapshot, CallMode.AUTO)
+        assertTrue(third.triggeredCooldown)
+        assertEquals(3, third.failCount)
+        assertEquals(1000L + 10 * 60 * 1000L, third.cooldownUntil)
+    }
+
+    @Test
+    fun `节点不存在时返回未触发状态且不崩溃`() = runTest {
+        val store = mutableMapOf<String, TtsNode>()
+        val reg = registry(store)
+        val snapshot = node()
+
+        val state = reg.onFailure(snapshot, CallMode.AUTO)
+        assertEquals(AttemptState(0, 0, false), state)
+
+        reg.onSuccess(snapshot)
+        assertTrue(store.isEmpty())
     }
 }

@@ -37,6 +37,9 @@ class NodeRepository(
     private val _nodes = MutableStateFlow<List<TtsNode>>(emptyList())
     val nodes: StateFlow<List<TtsNode>> = _nodes
 
+    /** 仓库统一写锁：串行化首次加载与所有节点写入，保证读改写原子性 */
+    private val nodeLock = Any()
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val ready = CompletableDeferred<Unit>()
 
@@ -44,9 +47,11 @@ class NodeRepository(
         // 建库/迁移/首次全表读取都放到 IO，避免冷启动阻塞主线程
         scope.launch {
             try {
-                migrateLegacyIfNeeded()
-                val loaded = store.getAll()
-                _nodes.value = _nodes.value.fold(loaded) { acc, n -> acc.withUpserted(n) }
+                synchronized(nodeLock) {
+                    migrateLegacyIfNeeded()
+                    val loaded = store.getAll()
+                    _nodes.value = _nodes.value.fold(loaded) { acc, n -> acc.withUpserted(n) }
+                }
             } catch (e: Exception) {
                 Log.e(TAG, "load nodes failed", e)
             } finally {
@@ -70,19 +75,33 @@ class NodeRepository(
 
     // ---------- 写操作 ----------
 
+    /**
+     * 在仓库写锁内读取最新节点、应用变换、写库并刷新列表；节点不存在返回 null 且不写入。
+     * [transform] 必须同步执行且不得挂起或回调仓库其他方法。
+     */
+    fun updateNode(id: String, transform: (TtsNode) -> TtsNode): TtsNode? = synchronized(nodeLock) {
+        val current = _nodes.value.firstOrNull { it.id == id } ?: return@synchronized null
+        val updated = transform(current)
+        if (updated != current) {
+            store.insertOrUpdate(updated)
+            _nodes.update { it.withUpserted(updated) }
+        }
+        updated
+    }
+
     /** 按 baseUrl upsert 整个节点（供调度状态更新：失败计数/冷却/禁用等） */
-    fun upsert(node: TtsNode) {
+    fun upsert(node: TtsNode) = synchronized(nodeLock) {
         store.insertOrUpdate(node)
         _nodes.update { it.withUpserted(node) }
     }
 
-    fun delete(ids: Collection<String>) {
+    fun delete(ids: Collection<String>) = synchronized(nodeLock) {
         store.delete(ids)
         _nodes.update { list -> list.filterNot { it.id in ids } }
     }
 
     /** 批量启用/停用 */
-    fun setDisabled(ids: Collection<String>, disabled: Boolean) {
+    fun setDisabled(ids: Collection<String>, disabled: Boolean) = synchronized(nodeLock) {
         store.setDisabled(ids, disabled)
         _nodes.update { list ->
             list.map { if (it.id in ids) it.copy(disabled = disabled) else it }
@@ -95,13 +114,13 @@ class NodeRepository(
      *
      * @return 实际解除的节点数
      */
-    fun clearCooldown(ids: Collection<String>): Int {
-        if (ids.isEmpty()) return 0
+    fun clearCooldown(ids: Collection<String>): Int = synchronized(nodeLock) {
+        if (ids.isEmpty()) return@synchronized 0
         val targets = _nodes.value.filter {
             it.id in ids &&
                 (it.cooldownUntil != 0L || it.failCount != 0 || it.health == TtsNode.Health.FAIL)
         }
-        if (targets.isEmpty()) return 0
+        if (targets.isEmpty()) return@synchronized 0
         val updated = targets.map {
             it.copy(
                 cooldownUntil = 0,
@@ -111,14 +130,14 @@ class NodeRepository(
         }
         store.insertOrUpdateAll(updated)
         _nodes.update { list -> updated.fold(list) { acc, node -> acc.withUpserted(node) } }
-        return updated.size
+        updated.size
     }
 
     /**
      * 局域网同步合并：只增不删，已有节点保留密钥、禁用与分组。
      * 单事务写入，不触发探测。
      */
-    fun mergeSynced(remote: List<SyncedNode>): MergeStats {
+    fun mergeSynced(remote: List<SyncedNode>): MergeStats = synchronized(nodeLock) {
         val current = _nodes.value
         val (merged, stats) = mergeSyncedNodes(current, remote)
         val changed = merged.filter { candidate ->
@@ -128,7 +147,7 @@ class NodeRepository(
             store.insertOrUpdateAll(changed)
             _nodes.update { list -> changed.fold(list) { acc, node -> acc.withUpserted(node) } }
         }
-        return stats
+        stats
     }
 
     /** 编辑节点元信息（标签 / API Key / 分组）；改 Key 后保持原 keyless 判定，重新测试可刷新 */
@@ -138,10 +157,7 @@ class NodeRepository(
         apiKey: String?,
         group: String? = null,
     ) {
-        val node = get(id) ?: return
-        val updated = node.copy(label = label, apiKey = apiKey, group = group ?: node.group)
-        store.insertOrUpdate(updated)
-        _nodes.update { it.withUpserted(updated) }
+        updateNode(id) { it.copy(label = label, apiKey = apiKey, group = group ?: it.group) }
     }
 
     /** 纯保存：任意链接直接入库，不做网络请求；重复 URL 保留原节点运行期状态。 */
@@ -150,7 +166,7 @@ class NodeRepository(
         label: String = "",
         apiKey: String? = null,
         group: String = "默认",
-    ): TtsNode {
+    ): TtsNode = synchronized(nodeLock) {
         val existing = _nodes.value.firstOrNull { it.baseUrl == baseUrl.removeTrailingSlash() }
         val node = mergeSavedNode(
             existing = existing,
@@ -161,15 +177,17 @@ class NodeRepository(
         )
         store.insertOrUpdate(node)
         _nodes.update { it.withUpserted(node) }
-        return node
+        node
     }
 
     /** 批量纯保存（单事务，万级节点一次写完）；已有 URL 保留运行期状态，批内重复 URL 后者覆盖前者。 */
     fun saveRawBatch(entries: List<NodeDraft>) {
         if (entries.isEmpty()) return
-        val nodes = mergeSavedNodes(existing = _nodes.value, drafts = entries)
-        store.insertOrUpdateAll(nodes)
-        _nodes.update { current -> nodes.fold(current) { acc, n -> acc.withUpserted(n) } }
+        synchronized(nodeLock) {
+            val nodes = mergeSavedNodes(existing = _nodes.value, drafts = entries)
+            store.insertOrUpdateAll(nodes)
+            _nodes.update { current -> nodes.fold(current) { acc, n -> acc.withUpserted(n) } }
+        }
     }
 
     // ---------- 探测 ----------
@@ -180,10 +198,16 @@ class NodeRepository(
      */
     suspend fun probeAndUpdate(id: String): TtsNode? {
         val node = get(id) ?: return null
-        val probed = api.probe(node.baseUrl, node.label, node.apiKey).mergeProbe(node)
-        store.insertOrUpdate(probed)
-        _nodes.update { it.withUpserted(probed) }
-        return probed
+        val probed = api.probe(node.baseUrl, node.label, node.apiKey)
+        return synchronized(nodeLock) {
+            val latest = _nodes.value.firstOrNull { it.id == id } ?: return@synchronized null
+            val merged = probed.mergeProbe(latest)
+            if (merged != latest) {
+                store.insertOrUpdate(merged)
+                _nodes.update { it.withUpserted(merged) }
+            }
+            merged
+        }
     }
 
     /** 批量探测（每批 [BATCH_SIZE] 个并发，带进度回调；每批结束统一刷新一次列表） */
@@ -221,11 +245,19 @@ class NodeRepository(
             val outcomes = coroutineScope {
                 batch.map { id -> async { speedTestOne(id) } }.awaitAll()
             }
-            val updated = outcomes.mapNotNull { it.updated }
-            if (updated.isNotEmpty()) {
-                store.insertOrUpdateAll(updated)
-                _nodes.update { list ->
-                    updated.fold(list) { acc, node -> acc.withUpserted(node) }
+            synchronized(nodeLock) {
+                val updated = outcomes.mapNotNull { outcome ->
+                    val latencyMs = outcome.latencyMs ?: return@mapNotNull null
+                    val completedAt = outcome.completedAt
+                    val current = _nodes.value.firstOrNull { it.id == outcome.result.nodeId }
+                        ?: return@mapNotNull null
+                    current.copy(lastSpeedMs = latencyMs, lastSpeedAt = completedAt)
+                }
+                if (updated.isNotEmpty()) {
+                    store.insertOrUpdateAll(updated)
+                    _nodes.update { list ->
+                        updated.fold(list) { acc, node -> acc.withUpserted(node) }
+                    }
                 }
             }
             results += outcomes.map { it.result }
@@ -237,18 +269,22 @@ class NodeRepository(
 
     private suspend fun speedTestOne(id: String): SpeedOutcome {
         val node = get(id)
-            ?: return SpeedOutcome(SpeedResult(id, "", null, "节点不存在"), null)
+            ?: return SpeedOutcome(SpeedResult(id, "", null, "节点不存在"))
         val label = node.label.ifBlank { node.baseUrl }
         val sample = api.measureSynthesisSpeed(node)
-            ?: return SpeedOutcome(SpeedResult(id, label, null, "测速失败"), null)
-        val updated = node.copy(
-            lastSpeedMs = sample.latencyMs,
-            lastSpeedAt = System.currentTimeMillis(),
+            ?: return SpeedOutcome(SpeedResult(id, label, null, "测速失败"))
+        return SpeedOutcome(
+            result = SpeedResult(id, label, sample.latencyMs, null),
+            latencyMs = sample.latencyMs,
+            completedAt = System.currentTimeMillis(),
         )
-        return SpeedOutcome(SpeedResult(id, label, sample.latencyMs, null), updated)
     }
 
-    private data class SpeedOutcome(val result: SpeedResult, val updated: TtsNode?)
+    private data class SpeedOutcome(
+        val result: SpeedResult,
+        val latencyMs: Long? = null,
+        val completedAt: Long = 0L,
+    )
 
     private fun migrateLegacyIfNeeded() {
         if (store.count() > 0) return
