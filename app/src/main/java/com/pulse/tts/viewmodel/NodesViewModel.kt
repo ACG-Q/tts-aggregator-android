@@ -244,7 +244,7 @@ class NodesViewModel(
     }
 
     fun setGroupMembers(ids: Set<String>) {
-        settings.updatePoolConfig { it.copy(groupIds = ids.toList(), groupCursor = 0) }
+        settings.updatePoolConfig { it.copy(groupIds = ids.toList(), groupLastId = null) }
     }
 
     fun importNodes(raw: String, group: String, autoTest: Boolean, onDone: (String) -> Unit) {
@@ -291,7 +291,7 @@ class NodesViewModel(
     fun toggleGroupMember(id: String) {
         settings.updatePoolConfig { cur ->
             val group = if (id in cur.groupIds) cur.groupIds - id else cur.groupIds + id
-            cur.copy(groupIds = group, groupCursor = 0)
+            cur.copy(groupIds = group, groupLastId = null)
         }
     }
 

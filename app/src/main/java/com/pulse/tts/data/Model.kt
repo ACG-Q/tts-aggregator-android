@@ -127,11 +127,11 @@ data class SynthPrefs(
 
 /** 节点调用逻辑 */
 enum class CallMode {
-    /** 自动：按健康度依次尝试，失败自动切换下一个 */
+    /** 自动：按健康度与最近测试时间依次尝试，失败自动切换到下一个 */
     AUTO,
-    /** 组：组内节点轮询，每次成功后换下一个（避免单节点被封） */
+    /** 组：轮询池内依次调用，成功后换下一个节点 */
     GROUP,
-    /** 手选：只用选中的节点，连续失败 3 次后停止 */
+    /** 手选：显式覆盖只用选中节点（停用/冷却/异常仍调用），连续失败 3 次后停止 */
     MANUAL,
 }
 
@@ -141,7 +141,7 @@ data class PoolConfig(
     val mode: CallMode = CallMode.AUTO,
     val groupIds: List<String> = emptyList(),
     val manualId: String? = null,
-    val groupCursor: Int = 0,        // 组轮询游标（成功后前进）
+    val groupLastId: String? = null, // 轮询池上次成功节点 ID；null 从第一个候选开始
     val manualFailCount: Int = 0,    // 手选连续失败计数
 )
 

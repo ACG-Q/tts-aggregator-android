@@ -71,4 +71,45 @@ class NodePoolSelectionTest {
         val list = listOf(node("in"), node("out"))
         assertTrue(selectGroupCandidates(list, setOf("in"), now).none { it.id == "out" })
     }
+
+    @Test
+    fun `组轮询包含探测异常节点`() {
+        val list = listOf(node("fail", health = TtsNode.Health.FAIL), node("ok"))
+        assertEquals(listOf("fail", "ok"), selectGroupCandidates(list, setOf("fail", "ok"), now).map { it.id })
+    }
+
+    @Test
+    fun `轮询顺序从上次成功节点之后开始并回绕`() {
+        val a = node("a")
+        val b = node("b")
+        val c = node("c")
+        val candidates = listOf(a, b, c)
+        assertEquals(listOf("c", "a", "b"), rotateGroupOrder(candidates, "b").map { it.id })
+        assertEquals(listOf("a", "b", "c"), rotateGroupOrder(candidates, "c").map { it.id })
+        assertEquals(listOf("a", "b", "c"), rotateGroupOrder(candidates, null).map { it.id })
+        assertEquals(listOf("a", "b", "c"), rotateGroupOrder(candidates, "gone").map { it.id })
+        assertTrue(rotateGroupOrder(emptyList(), "b").isEmpty())
+    }
+
+    @Test
+    fun `轮询顺序避让并发占用的起始节点`() {
+        val list = listOf(node("a"), node("b"), node("c"))
+        val ids = setOf("a", "b", "c")
+        assertEquals(
+            listOf("b", "c", "a"),
+            selectGroupOrder(list, ids, lastId = null, now = now, inFlight = setOf("a")).map { it.id },
+        )
+        assertEquals(
+            listOf("c", "a", "b"),
+            selectGroupOrder(list, ids, lastId = "a", now = now, inFlight = setOf("b")).map { it.id },
+        )
+        assertEquals(
+            listOf("b", "c", "a"),
+            selectGroupOrder(list, ids, lastId = "c", now = now, inFlight = setOf("a")).map { it.id },
+        )
+        assertEquals(
+            listOf("a", "b", "c"),
+            selectGroupOrder(list, ids, lastId = null, now = now, inFlight = setOf("a", "b", "c")).map { it.id },
+        )
+    }
 }

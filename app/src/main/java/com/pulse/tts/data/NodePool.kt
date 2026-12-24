@@ -4,6 +4,8 @@ import android.util.Log
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * 节点池：按配置的调用逻辑调度多个节点合成。
@@ -32,6 +34,12 @@ class NodePool(
     )
 
     val config get() = settings.poolConfig.value
+
+    /** 串行化轮询起始节点选择，避免并发请求从同一节点开始 */
+    private val groupSelectionLock = Mutex()
+
+    /** 正在进行的轮询请求占用的起始节点 ID */
+    private val groupInFlight = mutableSetOf<String>()
 
     /** 入口：所有朗读（首页 HTTP 朗读、系统 TTS）都走这里 */
     suspend fun synthesize(
@@ -199,9 +207,12 @@ class NodePool(
         }
         val cfg = config
         val now = System.currentTimeMillis()
-        // 与自动模式一致：停用节点不参与调度
-        val group = selectGroupCandidates(nodes, cfg.groupIds, now)
-        if (group.isEmpty()) {
+        val order = groupSelectionLock.withLock {
+            selectGroupOrder(nodes, cfg.groupIds, cfg.groupLastId, now, groupInFlight).also { list ->
+                list.firstOrNull()?.let { groupInFlight += it.id }
+            }
+        }
+        if (order.isEmpty()) {
             val msg = when {
                 cfg.groupIds.isEmpty() -> "组内没有节点，请在 节点列表 勾选组成员"
                 else -> "组内节点全部停用/冷却，请在 节点列表 调整"
@@ -209,47 +220,51 @@ class NodePool(
             onEvent(SynthesisEvent.Failed(msg, CallMode.GROUP))
             return Result.failure(IllegalStateException(msg))
         }
+        val claimed = order.first()
         var prevFailed: String? = null
-        for (i in group.indices) {
-            if (!network.isOnline()) {
-                onEvent(SynthesisEvent.Offline)
-                return Result.failure(IllegalStateException(NETWORK_UNAVAILABLE_MESSAGE))
+        try {
+            for (i in order.indices) {
+                if (!network.isOnline()) {
+                    onEvent(SynthesisEvent.Offline)
+                    return Result.failure(IllegalStateException(NETWORK_UNAVAILABLE_MESSAGE))
+                }
+                val node = order[i]
+                onEvent(
+                    SynthesisEvent.AttemptStarted(
+                        node = node,
+                        attempt = i + 1,
+                        total = order.size,
+                        mode = CallMode.GROUP,
+                        fromNode = prevFailed,
+                    ),
+                )
+                val t0 = System.currentTimeMillis()
+                val r = attempt(node, text, prefs, CallMode.GROUP, attemptNo = i + 1, fromNode = prevFailed)
+                val elapsed = System.currentTimeMillis() - t0
+                r.onSuccess {
+                    onEvent(SynthesisEvent.Succeeded(node, elapsed, CallMode.GROUP))
+                    // 成功 → 记录本次成功节点，下次从它之后开始轮询
+                    settings.updatePoolConfig { it.copy(groupLastId = node.id) }
+                    return Result.success(it)
+                }
+                if (!network.isOnline()) {
+                    onEvent(SynthesisEvent.Offline)
+                    return Result.failure(IllegalStateException(NETWORK_UNAVAILABLE_MESSAGE))
+                }
+                onEvent(
+                    SynthesisEvent.AttemptFailed(
+                        node = node,
+                        error = r.exceptionOrNull()?.message ?: "未知错误",
+                        willRetry = i < order.lastIndex,
+                        mode = CallMode.GROUP,
+                    ),
+                )
+                prevFailed = node.baseUrl
             }
-            val idx = (cfg.groupCursor + i) % group.size
-            val node = group[idx]
-            onEvent(
-                SynthesisEvent.AttemptStarted(
-                    node = node,
-                    attempt = i + 1,
-                    total = group.size,
-                    mode = CallMode.GROUP,
-                    fromNode = prevFailed,
-                ),
-            )
-            val t0 = System.currentTimeMillis()
-            val r = attempt(node, text, prefs, CallMode.GROUP, attemptNo = i + 1, fromNode = prevFailed)
-            val elapsed = System.currentTimeMillis() - t0
-            r.onSuccess {
-                onEvent(SynthesisEvent.Succeeded(node, elapsed, CallMode.GROUP))
-                // 成功 → 游标指向下一个（负载轮换）
-                settings.updatePoolConfig { it.copy(groupCursor = (idx + 1) % group.size) }
-                return Result.success(it)
-            }
-            if (!network.isOnline()) {
-                onEvent(SynthesisEvent.Offline)
-                return Result.failure(IllegalStateException(NETWORK_UNAVAILABLE_MESSAGE))
-            }
-            onEvent(
-                SynthesisEvent.AttemptFailed(
-                    node = node,
-                    error = r.exceptionOrNull()?.message ?: "未知错误",
-                    willRetry = i < group.lastIndex,
-                    mode = CallMode.GROUP,
-                ),
-            )
-            prevFailed = node.baseUrl
+        } finally {
+            groupSelectionLock.withLock { groupInFlight -= claimed.id }
         }
-        val message = "组内 ${group.size} 个节点全部失败，详见调用日志"
+        val message = "轮询池 ${order.size} 个节点全部失败，详见调用日志"
         onEvent(SynthesisEvent.Failed(message, CallMode.GROUP))
         return Result.failure(IllegalStateException(message))
     }
@@ -342,10 +357,39 @@ internal fun selectAutoCandidates(nodes: List<TtsNode>, now: Long): List<TtsNode
     .sortedWith(compareBy({ it.health.ordinal }, { -it.lastChecked }))
 
 /**
- * 组模式候选：只保留组内、未停用、未冷却的节点，保持原有顺序（轮询游标依赖它）。
+ * 轮询池候选：只保留已加入、未停用、未冷却的节点，保持原有顺序；
+ * 轮询池是用户显式勾选，不按健康度 FAIL 预过滤（与自动模式不同），FAIL 节点仍按顺序尝试。
  */
 internal fun selectGroupCandidates(
     nodes: List<TtsNode>,
     groupIds: Collection<String>,
     now: Long,
 ): List<TtsNode> = nodes.filter { it.id in groupIds && !it.disabled && !it.isCoolingDown(now) }
+
+/**
+ * 将候选按轮询顺序旋转：从上次成功节点之后开始并回绕。
+ * [lastId] 为 null 或不在候选中时保持原顺序。
+ */
+internal fun rotateGroupOrder(candidates: List<TtsNode>, lastId: String?): List<TtsNode> {
+    if (candidates.isEmpty()) return emptyList()
+    val last = candidates.indexOfFirst { it.id == lastId }
+    val start = if (last < 0) 0 else (last + 1) % candidates.size
+    return candidates.drop(start) + candidates.take(start)
+}
+
+/**
+ * 轮询池本次调用的尝试顺序：先按 [lastId] 旋转，再跳过正在进行的起始节点（[inFlight]），
+ * 全部节点都在途时回退为旋转后的原始顺序。
+ */
+internal fun selectGroupOrder(
+    nodes: List<TtsNode>,
+    groupIds: Collection<String>,
+    lastId: String?,
+    now: Long,
+    inFlight: Set<String> = emptySet(),
+): List<TtsNode> {
+    val rotated = rotateGroupOrder(selectGroupCandidates(nodes, groupIds, now), lastId)
+    if (rotated.isEmpty()) return rotated
+    val offset = rotated.indexOfFirst { it.id !in inFlight }.let { if (it < 0) 0 else it }
+    return rotated.drop(offset) + rotated.take(offset)
+}

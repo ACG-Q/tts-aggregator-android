@@ -88,6 +88,7 @@ import com.pulse.tts.data.CallMode
 import com.pulse.tts.data.TtsNode
 import com.pulse.tts.data.exportNodesJson
 import com.pulse.tts.data.knownGroups
+import com.pulse.tts.data.selectGroupOrder
 import com.pulse.tts.ui.LocalAppSettings
 import com.pulse.tts.ui.components.LocalAppHaptics
 import com.pulse.tts.ui.appViewModel
@@ -201,12 +202,8 @@ fun NodesScreen(
                 .filter { !it.disabled && it.health != TtsNode.Health.FAIL && !it.isCoolingDown(now) }
                 .sortedWith(compareBy({ it.health.ordinal }, { -it.lastChecked }))
                 .firstOrNull()?.id
-            CallMode.GROUP -> nodes
-                .filter { it.id in config.groupIds && !it.disabled && !it.isCoolingDown(now) }
-                .let { group ->
-                    if (group.isEmpty()) null
-                    else group[config.groupCursor % group.size].id
-                }
+            CallMode.GROUP -> selectGroupOrder(nodes, config.groupIds, config.groupLastId, now)
+                .firstOrNull()?.id
             CallMode.MANUAL -> config.manualId
         }
     }
