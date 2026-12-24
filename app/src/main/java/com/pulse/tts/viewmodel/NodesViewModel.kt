@@ -11,6 +11,7 @@ import com.pulse.tts.data.NetworkState
 import com.pulse.tts.data.NodeRepository
 import com.pulse.tts.data.SettingsStore
 import com.pulse.tts.data.TtsNode
+import com.pulse.tts.data.clearManualFailOnProbeSuccess
 import com.pulse.tts.data.parseNodeImport
 import com.pulse.tts.data.withoutNodes
 import kotlinx.coroutines.Dispatchers
@@ -51,6 +52,9 @@ class NodesViewModel(
             _busyNodeIds.value = _busyNodeIds.value + id
             val message = try {
                 val node = repo.probeAndUpdate(id)
+                if (node?.health == TtsNode.Health.OK) {
+                    settings.updatePoolConfig { it.clearManualFailOnProbeSuccess(listOf(id)) }
+                }
                 when (node?.health) {
                     TtsNode.Health.OK -> "连接正常"
                     TtsNode.Health.FAIL -> "连接测试失败"
@@ -185,7 +189,11 @@ class NodesViewModel(
             _busyNodeIds.value = ids.toSet()
             val message = try {
                 repo.probeAll(ids.toList())
-                val ok = repo.nodes.value.count { it.id in ids && it.health == TtsNode.Health.OK }
+                val okIds = repo.nodes.value
+                    .filter { it.id in ids && it.health == TtsNode.Health.OK }
+                    .map { it.id }
+                settings.updatePoolConfig { it.clearManualFailOnProbeSuccess(okIds) }
+                val ok = okIds.size
                 "测试完成：${ids.size} 个节点，健康 $ok 个"
             } catch (e: Exception) {
                 Log.w(TAG, "testNodes failed", e)

@@ -162,6 +162,18 @@ fun PoolConfig.withoutNodes(deletedIds: Collection<String>): PoolConfig {
     )
 }
 
+/** 手选节点失败一次；仅当它仍是当前手选时累计。 */
+fun PoolConfig.recordManualFailure(nodeId: String): PoolConfig =
+    if (manualId != nodeId) this else copy(manualFailCount = manualFailCount + 1)
+
+/** 手选节点成功；仅当它仍是当前手选时清零失败计数。 */
+fun PoolConfig.recordManualSuccess(nodeId: String): PoolConfig =
+    if (manualId != nodeId || manualFailCount == 0) this else copy(manualFailCount = 0)
+
+/** 探测成功的节点集合包含当前手选节点时恢复手选调用。 */
+fun PoolConfig.clearManualFailOnProbeSuccess(okIds: Collection<String>): PoolConfig =
+    if (manualId != null && manualId in okIds && manualFailCount != 0) copy(manualFailCount = 0) else this
+
 /** 语音参数（持久化，作用于朗读与系统 TTS） */
 @Serializable
 data class SynthSettings(

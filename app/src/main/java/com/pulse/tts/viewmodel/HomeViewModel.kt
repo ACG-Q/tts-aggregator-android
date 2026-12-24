@@ -89,22 +89,9 @@ class HomeViewModel(
         settings.updateSynthSettings { it.copy(pitch = ReadTuning.nextPitch(it.pitch)) }
     }
 
-    fun resetManualFailCount() {
-        settings.updatePoolConfig { it.copy(manualFailCount = 0) }
-    }
-
     // ---------- 调度状态派生 ----------
 
-    fun manualNode(): TtsNode? = nodes.value.find { it.id == poolConfig.value.manualId }
-
-    fun manualStopped(): Boolean = poolConfig.value.manualFailCount >= MANUAL_FAIL_LIMIT
-
-    fun activeCandidateCount(): Int = nodes.value.count {
-        it.health != TtsNode.Health.FAIL && !it.disabled && !it.isCoolingDown()
-    }
-
     companion object {
-        const val MANUAL_FAIL_LIMIT = 3
         private const val RECENT_LOG_COUNT = 3
     }
 }

@@ -28,11 +28,12 @@ internal class NodeHealthRegistry(
     }
 
     fun onFailure(node: TtsNode, mode: CallMode): AttemptState {
+        val threshold = failThreshold()
         val updated = update(node.id) { current ->
             val now = clock()
             val expired = current.cooldownUntil in 1..now
             val failCount = (if (expired) 0 else current.failCount) + 1
-            val triggeredCooldown = mode != CallMode.MANUAL && failCount >= failThreshold()
+            val triggeredCooldown = mode != CallMode.MANUAL && failCount >= threshold
             val cooldownUntil = when {
                 triggeredCooldown -> now + cooldownMs()
                 expired -> 0L
@@ -40,7 +41,7 @@ internal class NodeHealthRegistry(
             }
             current.copy(failCount = failCount, cooldownUntil = cooldownUntil)
         } ?: return AttemptState(0, 0, false)
-        val triggeredCooldown = mode != CallMode.MANUAL && updated.failCount >= failThreshold()
+        val triggeredCooldown = mode != CallMode.MANUAL && updated.failCount >= threshold
         return AttemptState(updated.failCount, updated.cooldownUntil, triggeredCooldown)
     }
 

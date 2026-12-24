@@ -134,4 +134,70 @@ class PoolConfigLogicTest {
         )
         assertEquals(cfg, cfg.withoutNodes(emptyList()))
     }
+
+    @Test
+    fun `手选失败仅对当前手选节点累计计数`() {
+        var cfg = PoolConfig(mode = CallMode.MANUAL, manualId = "a", manualFailCount = 0)
+        cfg = cfg.recordManualFailure("a")
+        assertEquals(1, cfg.manualFailCount)
+        cfg = cfg.recordManualFailure("a")
+        assertEquals(2, cfg.manualFailCount)
+        cfg = cfg.recordManualFailure("a")
+        assertEquals(3, cfg.manualFailCount)
+    }
+
+    @Test
+    fun `手选失败非当前手选节点或未手选时配置不变`() {
+        val cfg = PoolConfig(mode = CallMode.MANUAL, manualId = "a", manualFailCount = 1)
+        assertEquals(cfg, cfg.recordManualFailure("b"))
+        val noManual = PoolConfig(mode = CallMode.MANUAL, manualId = null, manualFailCount = 1)
+        assertEquals(noManual, noManual.recordManualFailure("a"))
+        val empty = PoolConfig(mode = CallMode.MANUAL, manualId = null, manualFailCount = 0)
+        assertEquals(empty, empty.recordManualFailure("a"))
+    }
+
+    @Test
+    fun `手选成功仅对当前手选节点清零失败计数`() {
+        val cfg = PoolConfig(mode = CallMode.MANUAL, manualId = "a", manualFailCount = 2)
+        val cleared = cfg.recordManualSuccess("a")
+        assertEquals(0, cleared.manualFailCount)
+        assertEquals("a", cleared.manualId)
+    }
+
+    @Test
+    fun `手选成功其他节点、计数为零或未手选时配置不变`() {
+        val cfg = PoolConfig(mode = CallMode.MANUAL, manualId = "a", manualFailCount = 2)
+        assertEquals(cfg, cfg.recordManualSuccess("b"))
+        val zero = PoolConfig(mode = CallMode.MANUAL, manualId = "a", manualFailCount = 0)
+        assertEquals(zero, zero.recordManualSuccess("a"))
+        val noManual = PoolConfig(mode = CallMode.MANUAL, manualId = null, manualFailCount = 2)
+        assertEquals(noManual, noManual.recordManualSuccess("a"))
+    }
+
+    @Test
+    fun `探测成功包含当前手选节点时清零失败计数`() {
+        val cfg = PoolConfig(mode = CallMode.MANUAL, manualId = "a", manualFailCount = 3)
+        val recovered = cfg.clearManualFailOnProbeSuccess(listOf("a", "b"))
+        assertEquals(0, recovered.manualFailCount)
+        assertEquals("a", recovered.manualId)
+    }
+
+    @Test
+    fun `探测成功不包含手选节点或计数为零等情况下配置不变`() {
+        val cfg = PoolConfig(mode = CallMode.MANUAL, manualId = "a", manualFailCount = 2)
+        assertEquals(cfg, cfg.clearManualFailOnProbeSuccess(listOf("b")))
+        assertEquals(cfg, cfg.clearManualFailOnProbeSuccess(emptyList()))
+        val zero = PoolConfig(mode = CallMode.MANUAL, manualId = "a", manualFailCount = 0)
+        assertEquals(zero, zero.clearManualFailOnProbeSuccess(listOf("a")))
+        val noManual = PoolConfig(mode = CallMode.MANUAL, manualId = null, manualFailCount = 2)
+        assertEquals(noManual, noManual.clearManualFailOnProbeSuccess(listOf("a", "b")))
+    }
+
+    @Test
+    fun `探测成功非手选节点不影响手选失败计数`() {
+        val cfg = PoolConfig(mode = CallMode.MANUAL, manualId = "a", manualFailCount = 2)
+        val result = cfg.clearManualFailOnProbeSuccess(listOf("b", "c"))
+        assertEquals(cfg, result)
+        assertEquals(2, result.manualFailCount)
+    }
 }

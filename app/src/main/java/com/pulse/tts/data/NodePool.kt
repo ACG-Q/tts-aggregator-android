@@ -290,7 +290,7 @@ class NodePool(
         val cfg = config
         if (cfg.manualFailCount >= FAIL_LIMIT) {
             val message = "手选节点已连续失败 $FAIL_LIMIT 次，调用已停止。" +
-                "请到底部「节点」页重新测试，或在首页更换手选节点。"
+                "请在「节点」页重新测试该节点（测试成功即恢复），或更换手选节点。"
             onEvent(SynthesisEvent.Failed(message, CallMode.MANUAL))
             return Result.failure(IllegalStateException(message))
         }
@@ -314,7 +314,7 @@ class NodePool(
         val elapsed = System.currentTimeMillis() - t0
         if (r.isSuccess) {
             onEvent(SynthesisEvent.Succeeded(node, elapsed, CallMode.MANUAL))
-            if (cfg.manualFailCount != 0) settings.updatePoolConfig { it.copy(manualFailCount = 0) }
+            settings.updatePoolConfig { it.recordManualSuccess(node.id) }
             return Result.success(r.getOrNull()!!)
         }
 
@@ -323,9 +323,32 @@ class NodePool(
             return Result.failure(IllegalStateException(NETWORK_UNAVAILABLE_MESSAGE))
         }
 
-        val fails = cfg.manualFailCount + 1
-        settings.updatePoolConfig { it.copy(manualFailCount = fails) }
+        var fails = cfg.manualFailCount + 1
+        var counted = false
+        var currentCount = cfg.manualFailCount
+        settings.updatePoolConfig { cur ->
+            val next = cur.recordManualFailure(node.id)
+            if (next != cur) {
+                counted = true
+                fails = next.manualFailCount
+            } else {
+                currentCount = cur.manualFailCount
+            }
+            next
+        }
         val err = r.exceptionOrNull()?.message ?: "未知错误"
+        if (!counted) {
+            val willRetry = currentCount < FAIL_LIMIT
+            onEvent(
+                SynthesisEvent.AttemptFailed(
+                    node = node,
+                    error = err,
+                    willRetry = willRetry,
+                    mode = CallMode.MANUAL,
+                ),
+            )
+            return Result.failure(IllegalStateException("手选节点调用失败：$err"))
+        }
         val willRetry = fails < FAIL_LIMIT
         onEvent(
             SynthesisEvent.AttemptFailed(
@@ -336,7 +359,8 @@ class NodePool(
             ),
         )
         return if (!willRetry) {
-            val message = "手选节点连续失败 $FAIL_LIMIT 次，已停止调用：$err"
+            val message = "手选节点连续失败 $FAIL_LIMIT 次，已停止调用：$err。" +
+                "请在「节点」页重新测试该节点（测试成功即恢复），或更换手选节点。"
             onEvent(SynthesisEvent.Failed(message, CallMode.MANUAL))
             Result.failure(IllegalStateException(message))
         } else {
