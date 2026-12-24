@@ -59,8 +59,8 @@ import com.pulse.tts.data.TtsNode
 import com.pulse.tts.data.knownGroups
 import com.pulse.tts.data.parseNodeImport
 import com.pulse.tts.ui.theme.MonoTextStyle
+import com.pulse.tts.ui.util.NodeBadges
 import com.pulse.tts.ui.util.NodeState
-import com.pulse.tts.ui.util.badgeLabel
 import com.pulse.tts.ui.util.relativeTimeLabel
 import com.pulse.tts.ui.util.statusLabel
 import com.pulse.tts.ui.util.uiState
@@ -71,7 +71,7 @@ import com.pulse.tts.ui.util.validateNodeDraft
 fun NodeDetailSheet(
     node: TtsNode,
     mode: CallMode,
-    isPrimary: Boolean,
+    badges: NodeBadges,
     inGroup: Boolean,
     isManual: Boolean,
     latencyMs: Long?,
@@ -93,7 +93,6 @@ fun NodeDetailSheet(
     } else {
         node.statusLabel(now)
     }
-    val badge = node.badgeLabel(now, isPrimary = isPrimary, isGroupMember = inGroup)
     val auth = if (node.keyless || node.apiKey.isNullOrBlank()) "无鉴权" else "Bearer · 已保存"
     val version = when (node.apiVersion) {
         ApiVersion.V1 -> "新版 V1"
@@ -144,8 +143,13 @@ fun NodeDetailSheet(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                Spacer(Modifier.width(8.dp))
-                NodeBadge(badge)
+                if (badges.status != null || badges.role != null) {
+                    Spacer(Modifier.width(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        badges.status?.let { NodeBadge(it) }
+                        badges.role?.let { NodeBadge(it, role = true) }
+                    }
+                }
             }
 
             Spacer(Modifier.height(12.dp))

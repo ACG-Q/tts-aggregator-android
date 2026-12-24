@@ -107,7 +107,7 @@ import com.pulse.tts.ui.components.PulseMainHeader
 import com.pulse.tts.ui.theme.MonoTextStyle
 import com.pulse.tts.ui.theme.LocalStatusColors
 import com.pulse.tts.ui.util.NodeState
-import com.pulse.tts.ui.util.badgeLabel
+import com.pulse.tts.ui.util.nodeBadges
 import com.pulse.tts.ui.util.nodeSummary
 import com.pulse.tts.ui.util.relativeTimeLabel
 import com.pulse.tts.ui.util.secondaryLabel
@@ -280,10 +280,13 @@ fun NodesScreen(
                     }
                 } else {
                     items(nodes, key = { it.id }) { node ->
-                        val badge = node.badgeLabel(
-                            now,
-                            isPrimary = node.id == primaryId && !node.disabled,
-                            isGroupMember = node.id in config.groupIds,
+                        val badges = nodeBadges(
+                            mode = config.mode,
+                            node = node,
+                            primaryId = primaryId,
+                            manualId = config.manualId,
+                            groupIds = config.groupIds,
+                            now = now,
                         )
                         fun toggleCheck() {
                             selected = if (node.id in selected) selected - node.id
@@ -292,7 +295,8 @@ fun NodesScreen(
                         NodeCard(
                             node = node,
                             isPrimary = node.id == primaryId && !node.disabled,
-                            badge = badge,
+                            statusBadge = badges.status,
+                            roleBadge = badges.role,
                             latencyMs = latencyByUrl[node.baseUrl],
                             now = now,
                             selectMode = selectMode,
@@ -455,11 +459,18 @@ fun NodesScreen(
 
     val detailNode = nodes.firstOrNull { it.id == detailId }
     if (detailNode != null) {
-        val isDetailPrimary = detailNode.id == primaryId && !detailNode.disabled
+        val detailBadges = nodeBadges(
+            mode = config.mode,
+            node = detailNode,
+            primaryId = primaryId,
+            manualId = config.manualId,
+            groupIds = config.groupIds,
+            now = now,
+        )
         NodeDetailSheet(
             node = detailNode,
             mode = config.mode,
-            isPrimary = isDetailPrimary,
+            badges = detailBadges,
             inGroup = detailNode.id in config.groupIds,
             isManual = detailNode.id == config.manualId,
             latencyMs = latencyByUrl[detailNode.baseUrl],
@@ -715,7 +726,8 @@ private fun ModeSegmented(
 private fun NodeCard(
     node: TtsNode,
     isPrimary: Boolean,
-    badge: String,
+    statusBadge: String?,
+    roleBadge: String?,
     latencyMs: Long?,
     now: Long,
     selectMode: Boolean,
@@ -768,8 +780,14 @@ private fun NodeCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    Spacer(Modifier.width(7.dp))
-                    NodeBadge(badge)
+                    statusBadge?.let { text ->
+                        Spacer(Modifier.width(6.dp))
+                        NodeBadge(text)
+                    }
+                    roleBadge?.let { text ->
+                        Spacer(Modifier.width(6.dp))
+                        NodeBadge(text, role = true)
+                    }
                 }
                 Spacer(Modifier.height(5.dp))
                 Text(

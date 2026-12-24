@@ -71,20 +71,6 @@ fun TtsNode.secondaryLabel(now: Long = System.currentTimeMillis()): String {
 fun TtsNode.speedLabel(now: Long = System.currentTimeMillis()): String? =
     lastSpeedMs.takeIf { it > 0 }?.let { "测速 $it ms · ${relativeTimeLabel(lastSpeedAt, now)}" }
 
-fun TtsNode.badgeLabel(
-    now: Long = System.currentTimeMillis(),
-    isPrimary: Boolean = false,
-    isGroupMember: Boolean = false,
-): String = when {
-    disabled -> "停用"
-    isCoolingDown(now) -> "冷却"
-    health == TtsNode.Health.FAIL -> "异常"
-    health == TtsNode.Health.UNKNOWN -> "未测试"
-    isPrimary -> "主用"
-    isGroupMember -> "成员"
-    else -> "备用"
-}
-
 /** 节点状态徽标；正常可用时返回 null。 */
 fun TtsNode.statusBadge(now: Long = System.currentTimeMillis()): String? =
     when (uiState(now)) {
@@ -100,10 +86,10 @@ fun TtsNode.statusBadge(now: Long = System.currentTimeMillis()): String? =
  *
  * @param mode 当前调用模式：
  * - [CallMode.AUTO]：仅当前节点显示「首选」，与是否在组内无关；
- * - [CallMode.GROUP]：先按 inGroup 限定组池，池内当前节点显示「本轮」，其余池内节点显示「轮询中」；
+ * - [CallMode.GROUP]：先按 inGroup 限定可参与轮询的组池，池内当前节点显示「本轮」，其余可参与轮询的池内节点显示「轮询中」；
  * - [CallMode.MANUAL]：仅当前节点显示「当前手选」，与是否在组内无关。
  * @param isCurrent 该节点是否为当前选中/正在使用的节点。
- * @param inGroup 该节点是否属于当前按组调用模式的组池。
+ * @param inGroup 该节点是否属于可参与轮询的按组调用池（已加入且未停用、未冷却）。
  */
 fun roleLabel(mode: CallMode, isCurrent: Boolean, inGroup: Boolean): String? = when (mode) {
     CallMode.AUTO -> if (isCurrent) "首选" else null
@@ -113,4 +99,33 @@ fun roleLabel(mode: CallMode, isCurrent: Boolean, inGroup: Boolean): String? = w
         else -> "轮询中"
     }
     CallMode.MANUAL -> if (isCurrent) "当前手选" else null
+}
+
+/**
+ * 节点在当前模式下的两个独立标签：status 始终按健康状态，role 仅对实际参与调度的节点给出。
+ *
+ * 角色语义：
+ * - [CallMode.AUTO]：当前首选节点显示「首选」；
+ * - [CallMode.GROUP]：仅未停用且未冷却的池内成员显示角色，当前节点为「本轮」，其余为「轮询中」；
+ * - [CallMode.MANUAL]：选定节点即使停用、冷却或异常也保留「当前手选」。
+ */
+data class NodeBadges(val status: String?, val role: String?)
+
+fun nodeBadges(
+    mode: CallMode,
+    node: TtsNode,
+    primaryId: String?,
+    manualId: String?,
+    groupIds: Collection<String>,
+    now: Long,
+): NodeBadges {
+    val isCurrent = when (mode) {
+        CallMode.MANUAL -> node.id == manualId
+        CallMode.AUTO, CallMode.GROUP -> node.id == primaryId
+    }
+    val inPollingPool = node.id in groupIds && !node.disabled && !node.isCoolingDown(now)
+    return NodeBadges(
+        status = node.statusBadge(now),
+        role = roleLabel(mode, isCurrent, inPollingPool),
+    )
 }

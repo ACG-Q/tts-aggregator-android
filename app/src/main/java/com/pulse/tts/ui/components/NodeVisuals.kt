@@ -52,12 +52,12 @@ internal fun HealthTile(
 }
 
 @Composable
-internal fun NodeBadge(text: String) {
+internal fun NodeBadge(text: String, role: Boolean = false) {
     val status = LocalStatusColors.current
-    val color = when (text) {
-        "主用" -> MaterialTheme.colorScheme.primary
-        "冷却", "异常" -> status.warn
-        "停用", "未测试" -> status.muted
+    val color = when {
+        role -> MaterialTheme.colorScheme.primary
+        text == "冷却" || text == "异常" -> status.warn
+        text == "停用" || text == "未测试" -> status.muted
         else -> status.ok
     }
     Surface(

@@ -74,17 +74,6 @@ class NodePresentationTest {
     }
 
     @Test
-    fun badgeLabel_prefersDisabledThenCooldownThenConnectionFailure() {
-        assertEquals("停用", node(disabled = true).badgeLabel(now))
-        assertEquals("冷却", node(cooldownUntil = now + 60_000).badgeLabel(now))
-        assertEquals("异常", node(health = TtsNode.Health.FAIL).badgeLabel(now))
-        assertEquals("未测试", node(health = TtsNode.Health.UNKNOWN).badgeLabel(now))
-        assertEquals("主用", node().badgeLabel(now, isPrimary = true))
-        assertEquals("成员", node().badgeLabel(now, isGroupMember = true))
-        assertEquals("备用", node().badgeLabel(now))
-    }
-
-    @Test
     fun statusBadge_prefersDisabledThenCooldownThenFailureThenUntested() {
         assertEquals(
             "停用",
@@ -125,6 +114,135 @@ class NodePresentationTest {
         assertEquals("当前手选", roleLabel(CallMode.MANUAL, isCurrent = true, inGroup = true))
         assertEquals(null, roleLabel(CallMode.MANUAL, isCurrent = false, inGroup = false))
         assertEquals(null, roleLabel(CallMode.MANUAL, isCurrent = false, inGroup = true))
+    }
+
+    @Test
+    fun nodeBadges_groupMode_onlyActivePoolMembersGetRole() {
+        val primaryId = "current"
+        val groupIds = listOf("current", "pool", "disabled", "cooling")
+
+        assertEquals(
+            NodeBadges(status = null, role = "轮询中"),
+            nodeBadges(
+                mode = CallMode.GROUP,
+                node = node().copy(id = "pool"),
+                primaryId = primaryId,
+                manualId = null,
+                groupIds = groupIds,
+                now = now,
+            ),
+        )
+        assertEquals(
+            NodeBadges(status = null, role = "本轮"),
+            nodeBadges(
+                mode = CallMode.GROUP,
+                node = node().copy(id = "current"),
+                primaryId = primaryId,
+                manualId = null,
+                groupIds = groupIds,
+                now = now,
+            ),
+        )
+        assertEquals(
+            NodeBadges(status = "停用", role = null),
+            nodeBadges(
+                mode = CallMode.GROUP,
+                node = node(disabled = true).copy(id = "disabled"),
+                primaryId = primaryId,
+                manualId = null,
+                groupIds = groupIds,
+                now = now,
+            ),
+        )
+        assertEquals(
+            NodeBadges(status = "冷却", role = null),
+            nodeBadges(
+                mode = CallMode.GROUP,
+                node = node(cooldownUntil = now + 60_000).copy(id = "cooling"),
+                primaryId = primaryId,
+                manualId = null,
+                groupIds = groupIds,
+                now = now,
+            ),
+        )
+        assertEquals(
+            NodeBadges(status = null, role = null),
+            nodeBadges(
+                mode = CallMode.GROUP,
+                node = node().copy(id = "current"),
+                primaryId = primaryId,
+                manualId = null,
+                groupIds = emptyList(),
+                now = now,
+            ),
+        )
+    }
+
+    @Test
+    fun nodeBadges_autoMode_showsStatusAndPrimaryTogether() {
+        val untested = node(health = TtsNode.Health.UNKNOWN).copy(id = "first")
+
+        assertEquals(
+            NodeBadges(status = "未测试", role = "首选"),
+            nodeBadges(
+                mode = CallMode.AUTO,
+                node = untested,
+                primaryId = "first",
+                manualId = null,
+                groupIds = emptyList(),
+                now = now,
+            ),
+        )
+
+        val inGroupButNotCurrent = node().copy(id = "other")
+        assertEquals(
+            NodeBadges(status = null, role = null),
+            nodeBadges(
+                mode = CallMode.AUTO,
+                node = inGroupButNotCurrent,
+                primaryId = "first",
+                manualId = null,
+                groupIds = listOf("other"),
+                now = now,
+            ),
+        )
+    }
+
+    @Test
+    fun nodeBadges_manualMode_keepsRoleWhenSelectedNodeUnavailable() {
+        assertEquals(
+            NodeBadges(status = "停用", role = "当前手选"),
+            nodeBadges(
+                mode = CallMode.MANUAL,
+                node = node(disabled = true).copy(id = "selected"),
+                primaryId = null,
+                manualId = "selected",
+                groupIds = emptyList(),
+                now = now,
+            ),
+        )
+        assertEquals(
+            NodeBadges(status = "冷却", role = "当前手选"),
+            nodeBadges(
+                mode = CallMode.MANUAL,
+                node = node(cooldownUntil = now + 60_000).copy(id = "selected"),
+                primaryId = "selected",
+                manualId = "selected",
+                groupIds = emptyList(),
+                now = now,
+            ),
+        )
+        assertEquals(
+            NodeBadges(status = null, role = null),
+            nodeBadges(
+                mode = CallMode.MANUAL,
+                node = node().copy(id = "other"),
+                primaryId = "selected",
+                manualId = "selected",
+                groupIds = listOf("other"),
+                now = now,
+            ),
+        )
     }
 
     @Test
