@@ -112,4 +112,31 @@ class NodePoolSelectionTest {
             selectGroupOrder(list, ids, lastId = null, now = now, inFlight = setOf("a", "b", "c")).map { it.id },
         )
     }
+
+    @Test
+    fun `轮询顺序单节点时命中自身仍保持原序`() {
+        val candidates = listOf(node("a"))
+        assertEquals(listOf("a"), rotateGroupOrder(candidates, "a").map { it.id })
+        assertEquals(listOf("a"), rotateGroupOrder(candidates, null).map { it.id })
+    }
+
+    @Test
+    fun `轮询顺序在途节点位于末位时保持原序`() {
+        val list = listOf(node("a"), node("b"), node("c"))
+        val ids = setOf("a", "b", "c")
+        assertEquals(
+            listOf("a", "b", "c"),
+            selectGroupOrder(list, ids, lastId = null, now = now, inFlight = setOf("c")).map { it.id },
+        )
+    }
+
+    @Test
+    fun `轮询顺序忽略非候选的在途节点`() {
+        val list = listOf(node("a"), node("b"), node("c"))
+        val ids = setOf("a", "b", "c")
+        assertEquals(
+            listOf("a", "b", "c"),
+            selectGroupOrder(list, ids, lastId = null, now = now, inFlight = setOf("gone")).map { it.id },
+        )
+    }
 }

@@ -1,18 +1,22 @@
 package com.pulse.tts.data
 
 import android.util.Log
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /**
  * 节点池：按配置的调用逻辑调度多个节点合成。
  *
  * - [CallMode.AUTO]   自动：按健康/延迟顺序尝试，失败自动切换；
  *                     连续失败 3 次 → 冷却 10 分钟（期间不参与调度）
- * - [CallMode.GROUP]  组：组内轮询，每次成功后游标前进（避免单节点被封）
+ * - [CallMode.GROUP]  轮询：池内依次尝试，成功后记录本次成功节点，下次从它之后轮换；
+ *                     并发请求避让彼此正在占用的起始节点；池成员由用户显式勾选，
+ *                     不按健康度 FAIL 预过滤（异常节点仍按顺序尝试）
  * - [CallMode.MANUAL] 手选：只用选中节点，连续失败 3 次后停止调用
  *
  * 每次尝试（成功/失败/切换/冷却触发）都会写入 [LogStore]。
@@ -38,8 +42,8 @@ class NodePool(
     /** 串行化轮询起始节点选择，避免并发请求从同一节点开始 */
     private val groupSelectionLock = Mutex()
 
-    /** 正在进行的轮询请求占用的起始节点 ID */
-    private val groupInFlight = mutableSetOf<String>()
+    /** 正在进行的轮询请求占用的起始节点 ID（按引用计数） */
+    private val groupInFlight = InFlightNodes()
 
     /** 入口：所有朗读（首页 HTTP 朗读、系统 TTS）都走这里 */
     suspend fun synthesize(
@@ -208,8 +212,8 @@ class NodePool(
         val cfg = config
         val now = System.currentTimeMillis()
         val order = groupSelectionLock.withLock {
-            selectGroupOrder(nodes, cfg.groupIds, cfg.groupLastId, now, groupInFlight).also { list ->
-                list.firstOrNull()?.let { groupInFlight += it.id }
+            selectGroupOrder(nodes, cfg.groupIds, cfg.groupLastId, now, groupInFlight.snapshot()).also { list ->
+                list.firstOrNull()?.let { groupInFlight.acquire(it.id) }
             }
         }
         if (order.isEmpty()) {
@@ -244,7 +248,7 @@ class NodePool(
                 r.onSuccess {
                     onEvent(SynthesisEvent.Succeeded(node, elapsed, CallMode.GROUP))
                     // 成功 → 记录本次成功节点，下次从它之后开始轮询
-                    settings.updatePoolConfig { it.copy(groupLastId = node.id) }
+                    settings.updatePoolConfig { it.recordGroupSuccess(node.id) }
                     return Result.success(it)
                 }
                 if (!network.isOnline()) {
@@ -262,7 +266,10 @@ class NodePool(
                 prevFailed = node.baseUrl
             }
         } finally {
-            groupSelectionLock.withLock { groupInFlight -= claimed.id }
+            // 取消也可能发生在挂起清理期间，需在不可取消上下文中释放占用
+            withContext(NonCancellable) {
+                groupSelectionLock.withLock { groupInFlight.release(claimed.id) }
+            }
         }
         val message = "轮询池 ${order.size} 个节点全部失败，详见调用日志"
         onEvent(SynthesisEvent.Failed(message, CallMode.GROUP))
@@ -392,4 +399,26 @@ internal fun selectGroupOrder(
     if (rotated.isEmpty()) return rotated
     val offset = rotated.indexOfFirst { it.id !in inFlight }.let { if (it < 0) 0 else it }
     return rotated.drop(offset) + rotated.take(offset)
+}
+
+/**
+ * 轮询在途起始节点的引用计数表：同一节点可被多个并发请求同时占用，
+ * 仅在计数归零后才视为空闲。非线程安全，调用方需自行加锁。
+ */
+internal class InFlightNodes {
+    private val counts = mutableMapOf<String, Int>()
+
+    /** 当前被占用（计数大于 0）的节点 ID 快照 */
+    fun snapshot(): Set<String> = counts.keys.toSet()
+
+    /** 占用一次 [id]，计数加一 */
+    fun acquire(id: String) {
+        counts[id] = (counts[id] ?: 0) + 1
+    }
+
+    /** 释放一次 [id]；计数归零时移除，未知 ID 忽略 */
+    fun release(id: String) {
+        val c = counts[id] ?: return
+        if (c <= 1) counts.remove(id) else counts[id] = c - 1
+    }
 }

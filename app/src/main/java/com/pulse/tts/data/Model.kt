@@ -145,6 +145,10 @@ data class PoolConfig(
     val manualFailCount: Int = 0,    // 手选连续失败计数
 )
 
+/** 轮询成功后记录成功节点；仅当仍处于轮询模式且节点仍在轮询池时生效。 */
+fun PoolConfig.recordGroupSuccess(nodeId: String): PoolConfig =
+    if (mode == CallMode.GROUP && nodeId in groupIds) copy(groupLastId = nodeId) else this
+
 /** 语音参数（持久化，作用于朗读与系统 TTS） */
 @Serializable
 data class SynthSettings(
