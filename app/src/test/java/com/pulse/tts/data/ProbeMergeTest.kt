@@ -2,6 +2,7 @@ package com.pulse.tts.data
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -9,6 +10,7 @@ class ProbeMergeTest {
 
     private fun node(
         id: String = "id",
+        baseUrl: String = "http://n",
         health: TtsNode.Health = TtsNode.Health.UNKNOWN,
         label: String = "",
         apiKey: String? = null,
@@ -22,7 +24,7 @@ class ProbeMergeTest {
         lastSpeedAt: Long = 0,
     ) = TtsNode(
         id = id,
-        baseUrl = "http://n",
+        baseUrl = baseUrl,
         label = label,
         apiKey = apiKey,
         health = health,
@@ -91,6 +93,40 @@ class ProbeMergeTest {
         val merged = probed.mergeProbe(previous)
 
         assertEquals("离线", merged.group)
+    }
+
+    @Test
+    fun `探测结果保留当前节点密钥与地址`() {
+        val previous = node(id = "keep", baseUrl = "http://previous", apiKey = "previous-key")
+        val probed = node(
+            id = "new",
+            baseUrl = "http://probed",
+            health = TtsNode.Health.OK,
+            apiKey = "probed-key",
+        )
+
+        val merged = probed.mergeProbe(previous)
+
+        assertSame(previous.apiKey, merged.apiKey)
+        assertSame(previous.baseUrl, merged.baseUrl)
+    }
+
+    @Test
+    fun `探测快照凭据过期时保留最新节点`() {
+        val snapshot = node(id = "keep", baseUrl = "http://old", apiKey = "old-key")
+        val latestNewKey = node(id = "keep", baseUrl = "http://old", apiKey = "new-key")
+        val probed = node(id = "new", baseUrl = "http://old", apiKey = "old-key", health = TtsNode.Health.OK)
+
+        assertSame(latestNewKey, mergeProbeUpdate(snapshot, latestNewKey, probed))
+
+        val latestClearedKey = node(id = "keep", baseUrl = "http://old", apiKey = null)
+        assertSame(latestClearedKey, mergeProbeUpdate(snapshot, latestClearedKey, probed))
+
+        val latestNewUrl = node(id = "keep", baseUrl = "http://new", apiKey = "old-key")
+        assertSame(latestNewUrl, mergeProbeUpdate(snapshot, latestNewUrl, probed))
+
+        val latestSame = node(id = "keep", baseUrl = "http://old", apiKey = "old-key", failCount = 2)
+        assertEquals(probed.mergeProbe(latestSame), mergeProbeUpdate(snapshot, latestSame, probed))
     }
 
     @Test

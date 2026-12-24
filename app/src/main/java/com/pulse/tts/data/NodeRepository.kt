@@ -89,12 +89,6 @@ class NodeRepository(
         updated
     }
 
-    /** 按 baseUrl upsert 整个节点（供调度状态更新：失败计数/冷却/禁用等） */
-    fun upsert(node: TtsNode) = synchronized(nodeLock) {
-        store.insertOrUpdate(node)
-        _nodes.update { it.withUpserted(node) }
-    }
-
     fun delete(ids: Collection<String>) = synchronized(nodeLock) {
         store.delete(ids)
         _nodes.update { list -> list.filterNot { it.id in ids } }
@@ -192,16 +186,13 @@ class NodeRepository(
 
     // ---------- 探测 ----------
 
-    /**
-     * 探测已有节点并更新结果。
-     * @param refresh 是否立刻刷新 StateFlow（批量探测时关闭，整批结束后统一刷，避免万级节点逐行重读全表）
-     */
+    /** 探测已有节点并更新结果；探测期间节点被删或凭据/地址被改时保留最新状态。 */
     suspend fun probeAndUpdate(id: String): TtsNode? {
         val node = get(id) ?: return null
         val probed = api.probe(node.baseUrl, node.label, node.apiKey)
         return synchronized(nodeLock) {
             val latest = _nodes.value.firstOrNull { it.id == id } ?: return@synchronized null
-            val merged = probed.mergeProbe(latest)
+            val merged = mergeProbeUpdate(node, latest, probed)
             if (merged != latest) {
                 store.insertOrUpdate(merged)
                 _nodes.update { it.withUpserted(merged) }
@@ -247,7 +238,7 @@ class NodeRepository(
             }
             synchronized(nodeLock) {
                 val updated = outcomes.mapNotNull { outcome ->
-                    val latencyMs = outcome.latencyMs ?: return@mapNotNull null
+                    val latencyMs = outcome.result.latencyMs ?: return@mapNotNull null
                     val completedAt = outcome.completedAt
                     val current = _nodes.value.firstOrNull { it.id == outcome.result.nodeId }
                         ?: return@mapNotNull null
@@ -275,14 +266,12 @@ class NodeRepository(
             ?: return SpeedOutcome(SpeedResult(id, label, null, "测速失败"))
         return SpeedOutcome(
             result = SpeedResult(id, label, sample.latencyMs, null),
-            latencyMs = sample.latencyMs,
             completedAt = System.currentTimeMillis(),
         )
     }
 
     private data class SpeedOutcome(
         val result: SpeedResult,
-        val latencyMs: Long? = null,
         val completedAt: Long = 0L,
     )
 

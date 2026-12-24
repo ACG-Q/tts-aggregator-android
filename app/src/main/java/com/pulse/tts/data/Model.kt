@@ -197,12 +197,14 @@ enum class LogFilter { ALL, OK, FAIL, SWITCH }
 
 /**
  * 用探测结果更新节点，但保留运行期状态与用户配置：
- * id/label/apiKey/disabled/冷却/失败计数不能被一次探测重置。
+ * id/label/disabled/冷却/失败计数/分组/测速不能被一次探测重置；
+ * baseUrl 与 apiKey 始终以当前节点 [previous] 为准，不用探测快照覆盖。
  */
 internal fun TtsNode.mergeProbe(previous: TtsNode): TtsNode = copy(
     id = previous.id,
+    baseUrl = previous.baseUrl,
     label = previous.label,
-    apiKey = apiKey ?: previous.apiKey,
+    apiKey = previous.apiKey,
     disabled = previous.disabled,
     cooldownUntil = if (health == TtsNode.Health.OK) 0 else previous.cooldownUntil,
     failCount = if (health == TtsNode.Health.OK) 0 else previous.failCount,
@@ -210,3 +212,12 @@ internal fun TtsNode.mergeProbe(previous: TtsNode): TtsNode = copy(
     lastSpeedMs = previous.lastSpeedMs,
     lastSpeedAt = previous.lastSpeedAt,
 )
+
+/**
+ * 决定探测结果如何合并到最新节点：
+ * 若最新节点的 baseUrl 或 apiKey 已与探测开始时的快照不同，本次探测使用了旧凭据/地址，
+ * 结果（健康度/keyless/音色等）不再可信，直接返回最新节点（不变更）。
+ */
+internal fun mergeProbeUpdate(snapshot: TtsNode, latest: TtsNode, probed: TtsNode): TtsNode =
+    if (latest.baseUrl != snapshot.baseUrl || latest.apiKey != snapshot.apiKey) latest
+    else probed.mergeProbe(latest)

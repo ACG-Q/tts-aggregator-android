@@ -1,14 +1,17 @@
 package com.pulse.tts.data
 
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class NodeHealthRegistryTest {
@@ -108,19 +111,69 @@ class NodeHealthRegistryTest {
     }
 
     @Test
-    fun `并发失败不丢计数`() = runTest {
+    fun `并发失败不丢计数`() {
         val store = ConcurrentHashMap<String, TtsNode>()
         store["n"] = node()
         val reg = registry(store)
         val snapshot = store.getValue("n")
-
-        coroutineScope {
-            repeat(5) {
-                launch { reg.onFailure(snapshot, CallMode.AUTO) }
+        val threads = 8
+        val perThread = 50
+        val pool = Executors.newFixedThreadPool(threads)
+        val start = CountDownLatch(1)
+        val done = CountDownLatch(threads)
+        val firstError = AtomicReference<Throwable?>(null)
+        try {
+            repeat(threads) {
+                pool.execute {
+                    try {
+                        start.await()
+                        repeat(perThread) { reg.onFailure(snapshot, CallMode.AUTO) }
+                    } catch (t: Throwable) {
+                        firstError.compareAndSet(null, t)
+                    } finally {
+                        done.countDown()
+                    }
+                }
             }
+            start.countDown()
+            assertTrue("并发执行超时", done.await(10, TimeUnit.SECONDS))
+            assertNull(firstError.get())
+        } finally {
+            pool.shutdownNow()
+            pool.awaitTermination(5, TimeUnit.SECONDS)
         }
 
-        assertEquals(5, store.getValue("n").failCount)
+        assertEquals(threads * perThread, store.getValue("n").failCount)
+    }
+
+    @Test
+    fun `cooldownUntil 等于当前时间视为到期`() = runTest {
+        val store = mutableMapOf("n" to node(failCount = 3, cooldownUntil = 1000))
+        val reg = registry(store)
+        val snapshot = store.getValue("n")
+
+        val state = reg.onFailure(snapshot, CallMode.AUTO)
+
+        assertEquals(1, state.failCount)
+        assertEquals(0L, state.cooldownUntil)
+        assertFalse(state.triggeredCooldown)
+        assertEquals(1, store.getValue("n").failCount)
+        assertEquals(0L, store.getValue("n").cooldownUntil)
+    }
+
+    @Test
+    fun `手选模式冷却到期后从 1 重新计数且不触发冷却`() = runTest {
+        val store = mutableMapOf("n" to node(failCount = 3, cooldownUntil = 500))
+        val reg = registry(store)
+        val snapshot = store.getValue("n")
+
+        val state = reg.onFailure(snapshot, CallMode.MANUAL)
+
+        assertEquals(1, state.failCount)
+        assertEquals(0L, state.cooldownUntil)
+        assertFalse(state.triggeredCooldown)
+        assertEquals(1, store.getValue("n").failCount)
+        assertEquals(0L, store.getValue("n").cooldownUntil)
     }
 
     @Test
