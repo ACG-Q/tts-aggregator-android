@@ -420,6 +420,7 @@ fun NodesScreen(
         GroupSelectSheet(
             nodes = nodes,
             initialSelected = config.groupIds.toSet(),
+            now = now,
             onDismiss = { showGroupSelect = false },
             onSave = { members ->
                 vm.setGroupMembers(members)

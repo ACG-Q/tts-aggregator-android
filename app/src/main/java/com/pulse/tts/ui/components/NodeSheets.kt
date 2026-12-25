@@ -62,6 +62,7 @@ import com.pulse.tts.ui.theme.MonoTextStyle
 import com.pulse.tts.ui.util.NodeBadges
 import com.pulse.tts.ui.util.NodeState
 import com.pulse.tts.ui.util.relativeTimeLabel
+import com.pulse.tts.ui.util.statusBadge
 import com.pulse.tts.ui.util.statusLabel
 import com.pulse.tts.ui.util.uiState
 import com.pulse.tts.ui.util.validateNodeDraft
@@ -647,14 +648,17 @@ fun BatchAddSheet(
 fun GroupSelectSheet(
     nodes: List<TtsNode>,
     initialSelected: Set<String>,
+    now: Long = System.currentTimeMillis(),
     onDismiss: () -> Unit,
     onSave: (Set<String>) -> Unit,
 ) {
     val haptics = LocalAppHaptics.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val groups = remember(nodes) { knownGroups(nodes) }
+    val nodeIds = remember(nodes) { nodes.map { it.id }.toSet() }
     var filter by remember { mutableStateOf<String?>(null) }
     var selected by remember(initialSelected) { mutableStateOf(initialSelected) }
+    val selectedCount = selected.count { it in nodeIds }
     val visible = if (filter == null) nodes else nodes.filter { it.group == filter }
 
     fun toggle(id: String) {
@@ -705,7 +709,7 @@ fun GroupSelectSheet(
             Spacer(Modifier.height(8.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    "已选 ${selected.size} / ${nodes.size}",
+                    "已选 $selectedCount / ${nodes.size}",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -754,13 +758,21 @@ fun GroupSelectSheet(
                             )
                             Spacer(Modifier.width(10.dp))
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    node.label.ifBlank { node.baseUrl },
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        node.label.ifBlank { node.baseUrl },
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    val badge = node.statusBadge(now)
+                                    if (badge != null) {
+                                        Spacer(Modifier.width(6.dp))
+                                        NodeBadge(badge)
+                                    }
+                                }
                                 Text(
                                     "${node.group} · ${node.baseUrl}",
                                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
@@ -778,7 +790,7 @@ fun GroupSelectSheet(
             Button(
                 onClick = {
                     haptics.tap()
-                    onSave(selected)
+                    onSave(selected.filter { it in nodeIds }.toSet())
                 },
                 modifier = Modifier
                     .fillMaxWidth()
