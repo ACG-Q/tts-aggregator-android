@@ -12,7 +12,7 @@ import kotlinx.coroutines.withContext
 /**
  * 节点池：按配置的调用逻辑调度多个节点合成。
  *
- * - [CallMode.AUTO]   自动：按健康/延迟顺序尝试，失败自动切换；
+ * - [CallMode.AUTO]   自动：按健康度与最近测试时间顺序尝试，失败自动切换；
  *                     连续失败 3 次 → 冷却 10 分钟（期间不参与调度）
  * - [CallMode.GROUP]  轮询：池内依次尝试，成功后记录本次成功节点，下次从它之后轮换；
  *                     并发请求避让彼此正在占用的起始节点；池成员由用户显式勾选，
@@ -148,9 +148,7 @@ class NodePool(
         val now = System.currentTimeMillis()
         val candidates = selectAutoCandidates(nodes, now)
         if (candidates.isEmpty()) {
-            val cooling = nodes.count { it.isCoolingDown(now) }
-            val msg = if (cooling > 0) "所有节点均不可用（$cooling 个冷却中）" else "没有可用节点"
-            val message = "$msg，请到底部「节点」页重新测试"
+            val message = autoUnavailableMessage(nodes, now)
             onEvent(SynthesisEvent.Failed(message, CallMode.AUTO))
             return Result.failure(IllegalStateException(message))
         }
@@ -196,7 +194,7 @@ class NodePool(
         return Result.failure(IllegalStateException(message))
     }
 
-    // ---------- 组：成功后轮换下一个 ----------
+    // ---------- 轮询：成功后轮换下一个 ----------
 
     private suspend fun group(
         nodes: List<TtsNode>,
@@ -216,12 +214,9 @@ class NodePool(
             }
         }
         if (order.isEmpty()) {
-            val msg = when {
-                cfg.groupIds.isEmpty() -> "组内没有节点，请在 节点列表 勾选组成员"
-                else -> "组内节点全部停用/冷却，请在 节点列表 调整"
-            }
-            onEvent(SynthesisEvent.Failed(msg, CallMode.GROUP))
-            return Result.failure(IllegalStateException(msg))
+            val message = groupUnavailableMessage(nodes, cfg.groupIds, now)
+            onEvent(SynthesisEvent.Failed(message, CallMode.GROUP))
+            return Result.failure(IllegalStateException(message))
         }
         val claimed = order.first()
         var prevFailed: String? = null
@@ -385,6 +380,33 @@ class NodePool(
 internal fun selectAutoCandidates(nodes: List<TtsNode>, now: Long): List<TtsNode> = nodes
     .filter { it.health != TtsNode.Health.FAIL && !it.disabled && !it.isCoolingDown(now) }
     .sortedWith(compareBy({ it.health.ordinal }, { -it.lastChecked }))
+
+/**
+ * 自动模式无可用候选时的提示：只统计未停用的冷却节点；
+ * 健康度 FAIL 的节点需重新测试通过才会回自动池，统一提示去节点页重新测试。
+ */
+internal fun autoUnavailableMessage(nodes: List<TtsNode>, now: Long): String {
+    val cooling = nodes.count { !it.disabled && it.isCoolingDown(now) }
+    val msg = if (cooling > 0) "所有节点均不可用（$cooling 个冷却中）" else "没有可用节点"
+    return "$msg，请在「节点」页重新测试"
+}
+
+/**
+ * 轮询模式无可用候选时的提示：区分轮询池为空、成员已全部不存在、成员均停用或冷却。
+ */
+internal fun groupUnavailableMessage(
+    nodes: List<TtsNode>,
+    groupIds: Collection<String>,
+    now: Long,
+): String = when {
+    groupIds.isEmpty() -> "轮询池为空，请在「节点」页选择轮询节点"
+    nodes.none { it.id in groupIds } -> "轮询池中的节点已不存在，请重新选择轮询节点"
+    else -> {
+        val disabled = nodes.count { it.id in groupIds && it.disabled }
+        val cooling = nodes.count { it.id in groupIds && !it.disabled && it.isCoolingDown(now) }
+        "轮询池内节点均不可用（停用 $disabled 个 · 冷却 $cooling 个），请在「节点」页调整"
+    }
+}
 
 /**
  * 轮询池候选：只保留已加入、未停用、未冷却的节点，保持原有顺序；

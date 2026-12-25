@@ -331,7 +331,7 @@ private fun LogSummaryCard(
             MetaTag(
                 when (log.mode) {
                     CallMode.AUTO -> "自动"
-                    CallMode.GROUP -> "组轮询"
+                    CallMode.GROUP -> "轮询"
                     CallMode.MANUAL -> "手选"
                 },
             )

@@ -139,4 +139,39 @@ class NodePoolSelectionTest {
             selectGroupOrder(list, ids, lastId = null, now = now, inFlight = setOf("gone")).map { it.id },
         )
     }
+
+    @Test
+    fun `自动空池提示不把停用节点算作冷却`() {
+        val list = listOf(
+            node("disabledCooling", disabled = true, cooldownUntil = now + 1000),
+            node("cooling", cooldownUntil = now + 1000),
+        )
+        assertEquals(
+            "所有节点均不可用（1 个冷却中），请在「节点」页重新测试",
+            autoUnavailableMessage(list, now),
+        )
+        val onlyDisabled = listOf(node("d", disabled = true, cooldownUntil = now + 1000))
+        assertTrue(autoUnavailableMessage(onlyDisabled, now).startsWith("没有可用节点"))
+        assertTrue("冷却中" !in autoUnavailableMessage(onlyDisabled, now))
+    }
+
+    @Test
+    fun `轮询空池提示区分空池 已删除 全部停用冷却`() {
+        val nodes = listOf(
+            node("d", disabled = true),
+            node("c", cooldownUntil = now + 1000),
+        )
+        assertEquals(
+            "轮询池为空，请在「节点」页选择轮询节点",
+            groupUnavailableMessage(nodes, emptyList(), now),
+        )
+        assertEquals(
+            "轮询池中的节点已不存在，请重新选择轮询节点",
+            groupUnavailableMessage(nodes, listOf("gone"), now),
+        )
+        assertEquals(
+            "轮询池内节点均不可用（停用 1 个 · 冷却 1 个），请在「节点」页调整",
+            groupUnavailableMessage(nodes, listOf("d", "c"), now),
+        )
+    }
 }

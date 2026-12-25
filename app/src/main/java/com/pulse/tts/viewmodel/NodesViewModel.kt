@@ -312,7 +312,7 @@ class NodesViewModel(
         settings.updatePoolConfig { it.copy(mode = mode) }
     }
 
-    /** 组模式：勾选/取消组成员 */
+    /** 轮询模式：勾选/取消轮询池成员 */
     fun toggleGroupMember(id: String) {
         settings.updatePoolConfig { cur ->
             val group = if (id in cur.groupIds) cur.groupIds - id else cur.groupIds + id

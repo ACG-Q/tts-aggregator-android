@@ -305,7 +305,7 @@ fun SettingsScreen(
                 SettingValueRow(
                     icon = Icons.Rounded.SwapHoriz,
                     title = "默认模式",
-                    subtitle = "自动切换、组轮询或手选节点",
+                    subtitle = "自动切换、轮询或手选节点",
                     value = modeLabel(pool.mode),
                     onClick = { picker = SettingsPicker.MODE },
                     onTrailingClick = { picker = SettingsPicker.MODE },
@@ -520,19 +520,19 @@ fun SettingsScreen(
                 SettingSheetOption(
                     id = CallMode.AUTO.name,
                     label = "自动",
-                    description = "按健康度与延迟自动选择",
+                    description = "按健康度与最近测试时间自动选择",
                     selected = pool.mode == CallMode.AUTO,
                 ),
                 SettingSheetOption(
                     id = CallMode.GROUP.name,
-                    label = "组轮询",
-                    description = "在分组之间依次轮换",
+                    label = "轮询",
+                    description = "在勾选的轮询池节点间依次轮换",
                     selected = pool.mode == CallMode.GROUP,
                 ),
                 SettingSheetOption(
                     id = CallMode.MANUAL.name,
                     label = "手选",
-                    description = "始终使用手动指定的节点",
+                    description = "只用指定的节点，连续失败 3 次后停止",
                     selected = pool.mode == CallMode.MANUAL,
                 ),
             ),
@@ -672,7 +672,7 @@ private fun channelLabel(channel: UpdateChannel): String = when (channel) {
 
 private fun modeLabel(mode: CallMode): String = when (mode) {
     CallMode.AUTO -> "自动"
-    CallMode.GROUP -> "组轮询"
+    CallMode.GROUP -> "轮询"
     CallMode.MANUAL -> "手选"
 }
 

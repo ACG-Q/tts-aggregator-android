@@ -291,7 +291,7 @@ fun NodesScreen(
                         }
                         NodeCard(
                             node = node,
-                            isPrimary = node.id == primaryId && !node.disabled,
+                            isPrimary = node.id == primaryId,
                             statusBadge = badges.status,
                             roleBadge = badges.role,
                             latencyMs = latencyByUrl[node.baseUrl],
@@ -575,13 +575,13 @@ private fun NodesHeader(
 private fun Hero(mode: CallMode) {
     val eyebrow = when (mode) {
         CallMode.AUTO -> "自动调度"
-        CallMode.GROUP -> "按组调度"
+        CallMode.GROUP -> "轮询调度"
         CallMode.MANUAL -> "手选节点"
     }
     val description = when (mode) {
-        CallMode.AUTO -> "按健康度与延迟自动排序，失败 3 次进入 10 分钟冷却。"
-        CallMode.GROUP -> "勾选参与轮询的节点，按列表顺序轮流调用。"
-        CallMode.MANUAL -> "只使用选定节点，失败时自动切换到其他可用节点。"
+        CallMode.AUTO -> "按健康度与最近测试时间自动排序，失败 3 次进入 10 分钟冷却。"
+        CallMode.GROUP -> "在勾选的轮询池内按顺序轮流调用，单节点失败自动切换。"
+        CallMode.MANUAL -> "只使用选定的节点，连续失败 3 次后停止调用，重新测试成功可恢复。"
     }
     Column(Modifier.padding(top = 14.dp, bottom = 18.dp)) {
         Text(
@@ -683,7 +683,7 @@ private fun ModeSegmented(
 ) {
     val options = listOf(
         CallMode.AUTO to "自动",
-        CallMode.GROUP to "按组",
+        CallMode.GROUP to "轮询",
         CallMode.MANUAL to "手选",
     )
     Row(
@@ -914,7 +914,7 @@ private fun GroupPoolPanel(
             Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 PoolAction("选择节点", primary = true, onClick = onSelect)
-                PoolAction("全选可用", primary = false, onClick = onSelectAll)
+                PoolAction("全选启用", primary = false, onClick = onSelectAll)
             }
             if (grouped.isNotEmpty()) {
                 Spacer(Modifier.height(10.dp))

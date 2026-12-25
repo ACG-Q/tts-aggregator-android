@@ -125,7 +125,7 @@ fun AboutScreen(
                 )
                 Spacer(Modifier.height(8.dp))
                 Capability("新老两代 API 自动识别，新版 V1 / 老版兼容")
-                Capability("节点池容灾：自动切换 · 组轮询 · 手选连败停止")
+                Capability("节点池容灾：自动切换 · 轮询 · 手选连败停止")
                 Capability("朗读态逐句高亮、进度拖动、倍速与定时")
                 Capability("完整调用记录：耗时 · 音色 · 文本 · 切换链路")
             }

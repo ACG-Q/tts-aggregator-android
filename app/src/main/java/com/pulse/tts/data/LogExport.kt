@@ -103,7 +103,7 @@ private fun formatLogTime(ms: Long): String =
 
 private fun modeLabel(mode: CallMode): String = when (mode) {
     CallMode.AUTO -> "自动"
-    CallMode.GROUP -> "组轮询"
+    CallMode.GROUP -> "轮询"
     CallMode.MANUAL -> "手选"
 }
 
