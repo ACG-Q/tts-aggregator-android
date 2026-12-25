@@ -6,7 +6,11 @@ import java.util.Locale
 
 enum class NodeState { AVAILABLE, UNTESTED, COOLING, FAILED, DISABLED }
 
-/** 徽标色调：正常可用为 [OK]，告警/冷却为 [WARN]，停用/未测试为 [MUTED]。 */
+/**
+ * 徽标色调：[OK] 仅作为徽标默认色调；正常可用状态不显示状态徽标
+ * （[statusBadge]、[statusTone]、[nodeBadges] 的 statusTone 均返回 null），
+ * 状态徽标只会得到 [WARN]（冷却/异常）或 [MUTED]（停用/未测试）。
+ */
 enum class BadgeTone { OK, WARN, MUTED }
 
 data class NodeSummary(val available: Int, val cooling: Int, val disabled: Int)
@@ -128,7 +132,7 @@ fun roleLabel(mode: CallMode, isCurrent: Boolean, inGroup: Boolean): String? = w
 data class NodeBadges(
     val status: String?,
     val role: String?,
-    val statusTone: BadgeTone? = null,
+    val statusTone: BadgeTone?,
 )
 
 fun nodeBadges(

@@ -3,6 +3,7 @@ package com.pulse.tts.ui.util
 import com.pulse.tts.data.CallMode
 import com.pulse.tts.data.TtsNode
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class NodePresentationTest {
@@ -234,13 +235,13 @@ class NodePresentationTest {
             ),
         )
         assertEquals(
-            NodeBadges(status = null, role = null, statusTone = null),
+            NodeBadges(status = null, role = "轮询中", statusTone = null),
             nodeBadges(
                 mode = CallMode.GROUP,
                 node = current,
-                primaryId = null,
+                primaryId = "other",
                 manualId = "n",
-                groupIds = emptyList(),
+                groupIds = listOf("n"),
                 now = now,
             ),
         )
@@ -257,6 +258,54 @@ class NodePresentationTest {
             node(cooldownUntil = now + 60_000, health = TtsNode.Health.FAIL).statusTone(now),
         )
         assertEquals(BadgeTone.WARN, node(cooldownUntil = now + 1).statusTone(now))
+        assertEquals(null, node(cooldownUntil = now).statusTone(now))
+        assertEquals(null, node(cooldownUntil = now - 1).statusTone(now))
+        assertEquals(
+            BadgeTone.MUTED,
+            node(disabled = true, cooldownUntil = now + 60_000).statusTone(now),
+        )
+    }
+
+    @Test
+    fun nodeBadges_keepsStatusAndToneNullInSync() {
+        val nodes = listOf(
+            node().copy(id = "n"),
+            node(health = TtsNode.Health.UNKNOWN).copy(id = "n"),
+            node(health = TtsNode.Health.FAIL).copy(id = "n"),
+            node(cooldownUntil = now + 60_000).copy(id = "n"),
+            node(disabled = true).copy(id = "n"),
+            node(disabled = true, cooldownUntil = now + 60_000).copy(id = "n"),
+        )
+        val referenceIds = listOf(null, "n", "other")
+
+        CallMode.entries.forEach { mode ->
+            referenceIds.forEach { primaryId ->
+                referenceIds.forEach { manualId ->
+                    nodes.forEach { candidate ->
+                        val badges = nodeBadges(
+                            mode = mode,
+                            node = candidate,
+                            primaryId = primaryId,
+                            manualId = manualId,
+                            groupIds = listOf("n"),
+                            now = now,
+                        )
+                        assertEquals(
+                            "status/tone 应为空同步：$badges",
+                            badges.status == null,
+                            badges.statusTone == null,
+                        )
+                        if (badges.status != null) {
+                            assertTrue(
+                                "状态徽标色调不得为 OK：$badges",
+                                badges.statusTone == BadgeTone.WARN ||
+                                    badges.statusTone == BadgeTone.MUTED,
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 
     @Test
