@@ -23,6 +23,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pulse.tts.ui.theme.LocalStatusColors
+import com.pulse.tts.ui.util.BadgeTone
 import com.pulse.tts.ui.util.NodeState
 
 @Composable
@@ -52,12 +53,16 @@ internal fun HealthTile(
 }
 
 @Composable
-internal fun NodeBadge(text: String, role: Boolean = false) {
+internal fun NodeBadge(
+    text: String,
+    role: Boolean = false,
+    tone: BadgeTone = BadgeTone.OK,
+) {
     val status = LocalStatusColors.current
     val color = when {
         role -> MaterialTheme.colorScheme.primary
-        text == "冷却" || text == "异常" -> status.warn
-        text == "停用" || text == "未测试" -> status.muted
+        tone == BadgeTone.WARN -> status.warn
+        tone == BadgeTone.MUTED -> status.muted
         else -> status.ok
     }
     Surface(

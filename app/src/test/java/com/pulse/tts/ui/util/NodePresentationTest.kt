@@ -122,7 +122,7 @@ class NodePresentationTest {
         val groupIds = listOf("current", "pool", "disabled", "cooling")
 
         assertEquals(
-            NodeBadges(status = null, role = "轮询中"),
+            NodeBadges(status = null, role = "轮询中", statusTone = null),
             nodeBadges(
                 mode = CallMode.GROUP,
                 node = node().copy(id = "pool"),
@@ -133,7 +133,7 @@ class NodePresentationTest {
             ),
         )
         assertEquals(
-            NodeBadges(status = null, role = "本轮"),
+            NodeBadges(status = null, role = "本轮", statusTone = null),
             nodeBadges(
                 mode = CallMode.GROUP,
                 node = node().copy(id = "current"),
@@ -144,7 +144,7 @@ class NodePresentationTest {
             ),
         )
         assertEquals(
-            NodeBadges(status = "停用", role = null),
+            NodeBadges(status = "停用", role = null, statusTone = BadgeTone.MUTED),
             nodeBadges(
                 mode = CallMode.GROUP,
                 node = node(disabled = true).copy(id = "disabled"),
@@ -155,7 +155,7 @@ class NodePresentationTest {
             ),
         )
         assertEquals(
-            NodeBadges(status = "冷却", role = null),
+            NodeBadges(status = "冷却", role = null, statusTone = BadgeTone.WARN),
             nodeBadges(
                 mode = CallMode.GROUP,
                 node = node(cooldownUntil = now + 60_000).copy(id = "cooling"),
@@ -166,7 +166,7 @@ class NodePresentationTest {
             ),
         )
         assertEquals(
-            NodeBadges(status = null, role = null),
+            NodeBadges(status = null, role = null, statusTone = null),
             nodeBadges(
                 mode = CallMode.GROUP,
                 node = node().copy(id = "current"),
@@ -179,11 +179,92 @@ class NodePresentationTest {
     }
 
     @Test
+    fun nodeBadges_groupMode_keepsRoleForFailedPoolMember() {
+        val failed = node(health = TtsNode.Health.FAIL).copy(id = "failed")
+        val groupIds = listOf("failed")
+
+        assertEquals(
+            NodeBadges(status = "异常", role = "本轮", statusTone = BadgeTone.WARN),
+            nodeBadges(
+                mode = CallMode.GROUP,
+                node = failed,
+                primaryId = "failed",
+                manualId = null,
+                groupIds = groupIds,
+                now = now,
+            ),
+        )
+        assertEquals(
+            NodeBadges(status = "异常", role = "轮询中", statusTone = BadgeTone.WARN),
+            nodeBadges(
+                mode = CallMode.GROUP,
+                node = failed,
+                primaryId = "other",
+                manualId = null,
+                groupIds = groupIds,
+                now = now,
+            ),
+        )
+    }
+
+    @Test
+    fun nodeBadges_isolatesParametersAcrossModes() {
+        val current = node().copy(id = "n")
+
+        assertEquals(
+            NodeBadges(status = null, role = null, statusTone = null),
+            nodeBadges(
+                mode = CallMode.MANUAL,
+                node = current,
+                primaryId = "n",
+                manualId = "other",
+                groupIds = listOf("n"),
+                now = now,
+            ),
+        )
+        assertEquals(
+            NodeBadges(status = null, role = null, statusTone = null),
+            nodeBadges(
+                mode = CallMode.AUTO,
+                node = current,
+                primaryId = "other",
+                manualId = "n",
+                groupIds = listOf("n"),
+                now = now,
+            ),
+        )
+        assertEquals(
+            NodeBadges(status = null, role = null, statusTone = null),
+            nodeBadges(
+                mode = CallMode.GROUP,
+                node = current,
+                primaryId = null,
+                manualId = "n",
+                groupIds = emptyList(),
+                now = now,
+            ),
+        )
+    }
+
+    @Test
+    fun statusTone_matchesHealthState() {
+        assertEquals(null, node().statusTone(now))
+        assertEquals(BadgeTone.MUTED, node(disabled = true).statusTone(now))
+        assertEquals(BadgeTone.MUTED, node(health = TtsNode.Health.UNKNOWN).statusTone(now))
+        assertEquals(BadgeTone.WARN, node(health = TtsNode.Health.FAIL).statusTone(now))
+        assertEquals(
+            BadgeTone.WARN,
+            node(cooldownUntil = now + 60_000, health = TtsNode.Health.FAIL).statusTone(now),
+        )
+        assertEquals(BadgeTone.WARN, node(cooldownUntil = now + 1).statusTone(now))
+    }
+
+    @Test
     fun nodeBadges_autoMode_showsStatusAndPrimaryTogether() {
         val untested = node(health = TtsNode.Health.UNKNOWN).copy(id = "first")
 
         assertEquals(
-            NodeBadges(status = "未测试", role = "首选"),
+            NodeBadges(status = "未测试", role = "首选", statusTone = BadgeTone.MUTED),
             nodeBadges(
                 mode = CallMode.AUTO,
                 node = untested,
@@ -196,7 +277,7 @@ class NodePresentationTest {
 
         val inGroupButNotCurrent = node().copy(id = "other")
         assertEquals(
-            NodeBadges(status = null, role = null),
+            NodeBadges(status = null, role = null, statusTone = null),
             nodeBadges(
                 mode = CallMode.AUTO,
                 node = inGroupButNotCurrent,
@@ -211,7 +292,7 @@ class NodePresentationTest {
     @Test
     fun nodeBadges_manualMode_keepsRoleWhenSelectedNodeUnavailable() {
         assertEquals(
-            NodeBadges(status = "停用", role = "当前手选"),
+            NodeBadges(status = "停用", role = "当前手选", statusTone = BadgeTone.MUTED),
             nodeBadges(
                 mode = CallMode.MANUAL,
                 node = node(disabled = true).copy(id = "selected"),
@@ -222,7 +303,7 @@ class NodePresentationTest {
             ),
         )
         assertEquals(
-            NodeBadges(status = "冷却", role = "当前手选"),
+            NodeBadges(status = "冷却", role = "当前手选", statusTone = BadgeTone.WARN),
             nodeBadges(
                 mode = CallMode.MANUAL,
                 node = node(cooldownUntil = now + 60_000).copy(id = "selected"),
@@ -233,7 +314,7 @@ class NodePresentationTest {
             ),
         )
         assertEquals(
-            NodeBadges(status = null, role = null),
+            NodeBadges(status = null, role = null, statusTone = null),
             nodeBadges(
                 mode = CallMode.MANUAL,
                 node = node().copy(id = "other"),

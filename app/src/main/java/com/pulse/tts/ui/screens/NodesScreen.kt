@@ -107,6 +107,7 @@ import com.pulse.tts.ui.components.PulseIconTile
 import com.pulse.tts.ui.components.PulseMainHeader
 import com.pulse.tts.ui.theme.MonoTextStyle
 import com.pulse.tts.ui.theme.LocalStatusColors
+import com.pulse.tts.ui.util.BadgeTone
 import com.pulse.tts.ui.util.NodeState
 import com.pulse.tts.ui.util.nodeBadges
 import com.pulse.tts.ui.util.nodeSummary
@@ -293,6 +294,7 @@ fun NodesScreen(
                             node = node,
                             isPrimary = node.id == primaryId,
                             statusBadge = badges.status,
+                            statusTone = badges.statusTone,
                             roleBadge = badges.role,
                             latencyMs = latencyByUrl[node.baseUrl],
                             now = now,
@@ -725,6 +727,7 @@ private fun NodeCard(
     node: TtsNode,
     isPrimary: Boolean,
     statusBadge: String?,
+    statusTone: BadgeTone?,
     roleBadge: String?,
     latencyMs: Long?,
     now: Long,
@@ -780,7 +783,7 @@ private fun NodeCard(
                     )
                     statusBadge?.let { text ->
                         Spacer(Modifier.width(6.dp))
-                        NodeBadge(text)
+                        NodeBadge(text, tone = statusTone ?: BadgeTone.OK)
                     }
                     roleBadge?.let { text ->
                         Spacer(Modifier.width(6.dp))

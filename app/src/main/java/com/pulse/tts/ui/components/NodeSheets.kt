@@ -59,11 +59,13 @@ import com.pulse.tts.data.TtsNode
 import com.pulse.tts.data.knownGroups
 import com.pulse.tts.data.parseNodeImport
 import com.pulse.tts.ui.theme.MonoTextStyle
+import com.pulse.tts.ui.util.BadgeTone
 import com.pulse.tts.ui.util.NodeBadges
 import com.pulse.tts.ui.util.NodeState
 import com.pulse.tts.ui.util.relativeTimeLabel
 import com.pulse.tts.ui.util.statusBadge
 import com.pulse.tts.ui.util.statusLabel
+import com.pulse.tts.ui.util.statusTone
 import com.pulse.tts.ui.util.uiState
 import com.pulse.tts.ui.util.validateNodeDraft
 
@@ -147,7 +149,9 @@ fun NodeDetailSheet(
                 if (badges.status != null || badges.role != null) {
                     Spacer(Modifier.width(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        badges.status?.let { NodeBadge(it) }
+                        badges.status?.let {
+                            NodeBadge(it, tone = badges.statusTone ?: BadgeTone.OK)
+                        }
                         badges.role?.let { NodeBadge(it, role = true) }
                     }
                 }
@@ -770,7 +774,10 @@ fun GroupSelectSheet(
                                     val badge = node.statusBadge(now)
                                     if (badge != null) {
                                         Spacer(Modifier.width(6.dp))
-                                        NodeBadge(badge)
+                                        NodeBadge(
+                                            badge,
+                                            tone = node.statusTone(now) ?: BadgeTone.OK,
+                                        )
                                     }
                                 }
                                 Text(
