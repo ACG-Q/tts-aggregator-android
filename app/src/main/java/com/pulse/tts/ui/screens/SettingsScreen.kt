@@ -172,19 +172,24 @@ fun SettingsScreen(
         ActivityResultContracts.CreateDocument("application/json"),
     ) { uri ->
         if (uri != null) {
-            val json = exportNodesJson(vmNodes, appSettings, Instant.now().toString())
-            scope.launch {
-                val ok = withContext(Dispatchers.IO) {
-                    runCatching {
-                        val out = context.contentResolver.openOutputStream(uri)
-                            ?: error("无法写入文件")
-                        out.bufferedWriter().use { it.write(json) }
-                    }.isSuccess
+            val exportNodes = vmNodes.filterNot { it.builtin }
+            if (exportNodes.isEmpty()) {
+                onToast("没有可导出的节点")
+            } else {
+                val json = exportNodesJson(exportNodes, appSettings, Instant.now().toString())
+                scope.launch {
+                    val ok = withContext(Dispatchers.IO) {
+                        runCatching {
+                            val out = context.contentResolver.openOutputStream(uri)
+                                ?: error("无法写入文件")
+                            out.bufferedWriter().use { it.write(json) }
+                        }.isSuccess
+                    }
+                    onToast(
+                        if (ok) "已导出 ${exportNodes.size} 个节点（不含密钥）"
+                        else "导出失败，请重试",
+                    )
                 }
-                onToast(
-                    if (ok) "已导出 ${vmNodes.size} 个节点（不含密钥）"
-                    else "导出失败，请重试",
-                )
             }
         }
     }

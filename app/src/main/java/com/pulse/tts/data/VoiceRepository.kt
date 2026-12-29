@@ -60,8 +60,9 @@ class VoiceRepository(
         _loading.value = true
         try {
             // 指定来源优先；否则按健康节点顺序逐个尝试，避免首个节点异常导致整页无音色
-            val candidates = source?.let { listOf(it) }
-                ?: nodes().filter { it.health == TtsNode.Health.OK && !it.disabled }
+            val effectiveSource = source?.takeIf { !it.builtin }
+            val candidates = effectiveSource?.let { listOf(it) }
+                ?: selectVoiceSourceNodes(nodes()).filter { it.health == TtsNode.Health.OK }
             for (node in candidates) {
                 val list = api.fetchVoices(node)
                 if (!list.isNullOrEmpty()) {
@@ -82,7 +83,7 @@ class VoiceRepository(
         if (!loadLock.compareAndSet(false, true)) return VoiceRefreshResult.Busy
         _loading.value = true
         return try {
-            val candidates = nodes().filter { !it.disabled }
+            val candidates = selectVoiceSourceNodes(nodes())
                 .sortedBy { if (it.health == TtsNode.Health.OK) 0 else 1 }
             if (candidates.isEmpty()) return VoiceRefreshResult.Failure("没有可用节点")
             // 部分节点 /voices 会长时间挂起，更新操作必须限时返回，失败时保留内置数据
@@ -172,3 +173,7 @@ internal fun mergeVoiceTranslations(remote: List<Voice>, builtin: List<Voice>): 
         }
     }
 }
+
+/** 音色刷新候选：排除内置节点（不提供 /voices 接口）与停用节点。 */
+internal fun selectVoiceSourceNodes(nodes: List<TtsNode>): List<TtsNode> =
+    nodes.filter { !it.builtin && !it.disabled }

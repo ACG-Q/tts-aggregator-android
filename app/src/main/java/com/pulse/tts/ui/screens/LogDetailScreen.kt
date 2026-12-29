@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.dp
 import com.pulse.tts.data.CallLog
 import com.pulse.tts.data.CallMode
 import com.pulse.tts.data.formatLogForCopy
+import com.pulse.tts.data.nodeDisplayName
 import com.pulse.tts.ui.components.AppCard
 import com.pulse.tts.ui.components.PulseSubHeader
 import com.pulse.tts.ui.util.formatClock
@@ -75,7 +76,7 @@ fun LogDetailScreen(
             SectionCard("节点") {
                 SelectionContainer {
                     Text(
-                        log.nodeUrl,
+                        nodeDisplayName(log.nodeUrl),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.primary,
                     )
@@ -83,7 +84,7 @@ fun LogDetailScreen(
                 if (log.fromNode != null) {
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        "由 ${log.fromNode} 切换而来",
+                        "由 ${nodeDisplayName(log.fromNode)} 切换而来",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.secondary,
                     )

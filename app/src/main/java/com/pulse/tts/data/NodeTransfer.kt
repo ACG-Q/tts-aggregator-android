@@ -105,20 +105,23 @@ fun exportNodesJson(
     nodes: List<TtsNode>,
     config: AppSettings,
     exportedAt: String,
-): String = transferJson.encodeToString(
-    ExportedConfig.serializer(),
-    ExportedConfig(
-        exportedAt = exportedAt,
-        count = nodes.size,
-        settings = config,
-        nodes = nodes.map {
-            ExportedNode(
-                name = it.label.ifBlank { it.baseUrl },
-                url = it.baseUrl,
-                group = it.group,
-                health = it.health.name,
-                keyless = it.keyless,
-            )
-        },
-    ),
-)
+): String {
+    val exportable = nodes.filterNot { it.builtin }
+    return transferJson.encodeToString(
+        ExportedConfig.serializer(),
+        ExportedConfig(
+            exportedAt = exportedAt,
+            count = exportable.size,
+            settings = config,
+            nodes = exportable.map {
+                ExportedNode(
+                    name = it.label.ifBlank { nodeDisplayName(it.baseUrl) },
+                    url = it.baseUrl,
+                    group = it.group,
+                    health = it.health.name,
+                    keyless = it.keyless,
+                )
+            },
+        ),
+    )
+}

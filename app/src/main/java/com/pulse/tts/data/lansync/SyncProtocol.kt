@@ -69,18 +69,20 @@ fun normalizeUrl(raw: String): String? {
     return "$scheme://$host$portPart$path"
 }
 
-fun toSyncedNodes(nodes: List<TtsNode>): List<SyncedNode> = nodes.map { node ->
-    SyncedNode(
-        url = node.baseUrl,
-        label = node.label,
-        health = node.health.name,
-        apiVersion = node.apiVersion.name,
-        defaultVoice = node.defaultVoice,
-        voiceCount = node.voiceCount,
-        group = node.group,
-        keyless = node.keyless,
-    )
-}
+fun toSyncedNodes(nodes: List<TtsNode>): List<SyncedNode> = nodes
+    .filterNot { it.builtin }
+    .map { node ->
+        SyncedNode(
+            url = node.baseUrl,
+            label = node.label,
+            health = node.health.name,
+            apiVersion = node.apiVersion.name,
+            defaultVoice = node.defaultVoice,
+            voiceCount = node.voiceCount,
+            group = node.group,
+            keyless = node.keyless,
+        )
+    }
 
 fun mergeSyncedNodes(local: List<TtsNode>, remote: List<SyncedNode>): Pair<List<TtsNode>, MergeStats> {
     val byUrl = local.associateBy { normalizeUrl(it.baseUrl) ?: it.baseUrl }.toMutableMap()

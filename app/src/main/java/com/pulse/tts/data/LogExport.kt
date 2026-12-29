@@ -51,8 +51,9 @@ fun formatLogForCopy(log: CallLog): String = buildString {
     appendLine("调用记录")
     appendLine("时间：${formatLogTime(log.time)}")
     appendLine("结果：${if (log.success) "成功" else "失败"}")
-    appendLine("节点：${log.nodeUrl}")
-    log.fromNode?.takeIf { it.isNotBlank() }?.let { appendLine("切换来源：$it") }
+    appendLine("节点：${nodeDisplayName(log.nodeUrl)}")
+    log.fromNode?.takeIf { it.isNotBlank() }
+        ?.let { appendLine("切换来源：${nodeDisplayName(it)}") }
     appendLine(
         "模式：${modeLabel(log.mode)} · 第 ${log.attempt} 次 · " +
             "耗时 ${formatLatencyText(log.latencyMs)}",
@@ -83,8 +84,8 @@ private fun CallLog.toExportedLog(): ExportedLog = ExportedLog(
     time = formatLogTime(time),
     timeMillis = time,
     success = success,
-    nodeUrl = nodeUrl,
-    fromNode = fromNode?.takeIf { it.isNotBlank() },
+    nodeUrl = nodeDisplayName(nodeUrl),
+    fromNode = fromNode?.takeIf { it.isNotBlank() }?.let(::nodeDisplayName),
     mode = mode.name,
     attempt = attempt,
     latencyMs = latencyMs,
