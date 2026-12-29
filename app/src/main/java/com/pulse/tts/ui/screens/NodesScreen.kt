@@ -88,6 +88,7 @@ import com.pulse.tts.data.CallMode
 import com.pulse.tts.data.TtsNode
 import com.pulse.tts.data.exportNodesJson
 import com.pulse.tts.data.knownGroups
+import com.pulse.tts.data.selectAutoCandidates
 import com.pulse.tts.data.selectGroupOrder
 import com.pulse.tts.ui.LocalAppSettings
 import com.pulse.tts.ui.components.LocalAppHaptics
@@ -199,10 +200,7 @@ fun NodesScreen(
     val summary = nodes.nodeSummary(now)
     val primaryId = remember(nodes, config, now) {
         when (config.mode) {
-            CallMode.AUTO -> nodes
-                .filter { !it.disabled && it.health != TtsNode.Health.FAIL && !it.isCoolingDown(now) }
-                .sortedWith(compareBy({ it.health.ordinal }, { -it.lastChecked }))
-                .firstOrNull()?.id
+            CallMode.AUTO -> selectAutoCandidates(nodes, now).firstOrNull()?.id
             CallMode.GROUP -> selectGroupOrder(nodes, config.groupIds, config.groupLastId, now)
                 .firstOrNull()?.id
             CallMode.MANUAL -> config.manualId
@@ -375,13 +373,18 @@ fun NodesScreen(
                     }
                 },
                 onExport = {
-                    val export = nodes.filter { it.id in selected }
-                    if (export.isNotEmpty()) {
+                    val export = nodes.filter { it.id in selected && !it.builtin }
+                    if (export.isEmpty()) {
+                        onToast("内置节点不参与导出")
+                    } else {
                         pendingExport = export
                         exportLauncher.launch("tts-nodes.json")
                     }
                 },
-                onDelete = { confirmBatchDelete = true },
+                onDelete = {
+                    val targets = nodes.filter { it.id in selected && !it.builtin }
+                    if (targets.isEmpty()) onToast("内置节点不可删除") else confirmBatchDelete = true
+                },
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
@@ -433,7 +436,8 @@ fun NodesScreen(
     }
 
     if (confirmBatchDelete) {
-        val count = selected.size
+        val targets = nodes.filter { it.id in selected && !it.builtin }.map { it.id }
+        val count = targets.size
         AlertDialog(
             onDismissRequest = { confirmBatchDelete = false },
             title = { Text("删除 $count 个节点？") },
@@ -442,7 +446,7 @@ fun NodesScreen(
                 TextButton(
                     onClick = {
                         confirmBatchDelete = false
-                        vm.deleteNodes(selected) { message ->
+                        vm.deleteNodes(targets) { message ->
                             onToast(message)
                             exitSelection()
                         }
@@ -495,7 +499,7 @@ fun NodesScreen(
         )
     }
 
-    val editNode = nodes.firstOrNull { it.id == editNodeId }
+    val editNode = nodes.firstOrNull { it.id == editNodeId && !it.builtin }
     if (editNode != null) {
         EditNodeSheet(
             node = editNode,
@@ -509,7 +513,7 @@ fun NodesScreen(
         )
     }
 
-    val deleteNode = nodes.firstOrNull { it.id == deleteNodeId }
+    val deleteNode = nodes.firstOrNull { it.id == deleteNodeId && !it.builtin }
     if (deleteNode != null) {
         AlertDialog(
             onDismissRequest = { deleteNodeId = null },
@@ -546,7 +550,7 @@ private fun NodesHeader(
 ) {
     PulseMainHeader(
         title = "节点",
-        subtitle = "$count 个已配置",
+        subtitle = "$count 个节点",
         leading = { PulseIconTile(Icons.Rounded.Dns, size = 38, shape = CircleShape) },
         actions = {
             HeaderIcon(
@@ -744,10 +748,12 @@ private fun NodeCard(
     val state = node.uiState(now)
     val speed = node.lastSpeedMs.takeIf { it > 0 }
     val meta = when {
+        node.builtin -> "内置 · 微软 TTS · 免配置"
         state == NodeState.AVAILABLE && speed != null -> "测速 $speed ms · ${node.group}"
         latencyMs != null && state == NodeState.AVAILABLE -> "$latencyMs ms · ${node.group}"
         else -> "${node.statusLabel(now)} · ${node.group}"
     }
+    val addressText = if (node.builtin) "直连微软语音 · 需联网" else node.baseUrl
 
     Surface(
         modifier = modifier
@@ -800,7 +806,7 @@ private fun NodeCard(
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    node.baseUrl,
+                    addressText,
                     style = MonoTextStyle,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,

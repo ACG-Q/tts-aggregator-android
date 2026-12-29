@@ -73,33 +73,38 @@ class NodesViewModel(
     fun deleteNode(id: String, onDone: (String) -> Unit) {
         deleteNodesWithConfigCleanup(
             ids = listOf(id),
-            successMessage = "节点已删除",
-            configFailedMessage = "节点已删除，但调度配置清理失败",
+            successMessage = { "节点已删除" },
+            configFailedMessage = { "节点已删除，但调度配置清理失败" },
             logTag = "deleteNode",
             onDone = onDone,
         )
     }
 
     /**
-     * 先删库，成功后再清理调度配置。
+     * 先过滤内置节点并删库，成功后再清理调度配置。
      * 删库失败仅报“删除失败”；删库成功但配置清理失败时仍提示已删除，并单独记录日志说明配置未清理。
      */
     private fun deleteNodesWithConfigCleanup(
         ids: Collection<String>,
-        successMessage: String,
-        configFailedMessage: String,
+        successMessage: (Int) -> String,
+        configFailedMessage: (Int) -> String,
         logTag: String,
         onDone: (String) -> Unit,
     ) {
         viewModelScope.launch(Dispatchers.IO) {
             val message = try {
-                repo.delete(ids)
-                try {
-                    settings.updatePoolConfig { it.withoutNodes(ids) }
-                    successMessage
-                } catch (e: Exception) {
-                    Log.w(TAG, "$logTag config cleanup failed", e)
-                    configFailedMessage
+                val targets = ids.filterNot { id -> repo.get(id)?.builtin == true }
+                if (targets.isEmpty()) {
+                    "内置节点不可删除"
+                } else {
+                    repo.delete(targets)
+                    try {
+                        settings.updatePoolConfig { it.withoutNodes(targets) }
+                        successMessage(targets.size)
+                    } catch (e: Exception) {
+                        Log.w(TAG, "$logTag config cleanup failed", e)
+                        configFailedMessage(targets.size)
+                    }
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "$logTag failed", e)
@@ -247,8 +252,8 @@ class NodesViewModel(
         if (ids.isEmpty()) return onDone("先勾选节点")
         deleteNodesWithConfigCleanup(
             ids = ids,
-            successMessage = "已删除 ${ids.size} 个节点",
-            configFailedMessage = "已删除 ${ids.size} 个节点，但调度配置清理失败",
+            successMessage = { count -> "已删除 $count 个节点" },
+            configFailedMessage = { count -> "已删除 $count 个节点，但调度配置清理失败" },
             logTag = "deleteNodes",
             onDone = onDone,
         )

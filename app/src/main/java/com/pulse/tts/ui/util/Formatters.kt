@@ -1,6 +1,7 @@
 package com.pulse.tts.ui.util
 
 import com.pulse.tts.data.Voice
+import com.pulse.tts.data.nodeDisplayName
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -22,9 +23,9 @@ fun formatClock(time: Long, pattern: String = "HH:mm:ss"): String = fmt(pattern)
 fun formatLatency(ms: Long): String =
     if (ms < 1000) "${ms}ms" else "%.1fs".format(ms / 1000.0)
 
-/** 节点 URL → 短显示（去掉协议前缀） */
+/** 节点 URL → 短显示（内置占位地址显示为「内置兜底」，其余去掉协议前缀） */
 fun shortUrl(url: String, max: Int = 24): String =
-    url.removePrefix("https://").removePrefix("http://").take(max)
+    nodeDisplayName(url).removePrefix("https://").removePrefix("http://").take(max)
 
 /**
  * 同名声音的变体标记，例如 HD Flash / 多语言 / 方言。

@@ -57,6 +57,7 @@ import com.pulse.tts.data.ApiVersion
 import com.pulse.tts.data.CallMode
 import com.pulse.tts.data.TtsNode
 import com.pulse.tts.data.knownGroups
+import com.pulse.tts.data.nodeDisplayName
 import com.pulse.tts.data.parseNodeImport
 import com.pulse.tts.ui.theme.MonoTextStyle
 import com.pulse.tts.ui.util.BadgeTone
@@ -96,13 +97,28 @@ fun NodeDetailSheet(
     } else {
         node.statusLabel(now)
     }
-    val auth = if (node.keyless || node.apiKey.isNullOrBlank()) "无鉴权" else "Bearer · 已保存"
+    val auth = when {
+        node.builtin -> "无需密钥"
+        node.keyless || node.apiKey.isNullOrBlank() -> "无鉴权"
+        else -> "Bearer · 已保存"
+    }
     val version = when (node.apiVersion) {
         ApiVersion.V1 -> "新版 V1"
         ApiVersion.LEGACY -> "旧版兼容"
         ApiVersion.UNKNOWN -> "未识别"
     }
-    val capability = if (node.voiceCount > 0) "$version · ${node.voiceCount} 音色" else version
+    val capability = when {
+        node.builtin -> "微软语音 · 通用内置音色"
+        node.voiceCount > 0 -> "$version · ${node.voiceCount} 音色"
+        else -> version
+    }
+    val endpointText = if (node.builtin) "内置直连（免部署）" else node.baseUrl
+    val groupText = if (node.builtin) "内置" else node.group
+    val failText = if (node.builtin) {
+        "不累计、不冷却"
+    } else {
+        "${node.failCount} 次${if (node.isCoolingDown(now)) " · 冷却中" else ""}"
+    }
 
     AppBottomSheet(
         onDismissRequest = onDismiss,
@@ -164,9 +180,9 @@ fun NodeDetailSheet(
                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
             ) {
                 Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)) {
-                    DetailRow("接口地址", node.baseUrl, mono = true)
+                    DetailRow("接口地址", endpointText, mono = !node.builtin)
                     DetailDivider()
-                    DetailRow("分组", node.group)
+                    DetailRow("分组", groupText)
                     DetailDivider()
                     DetailRow("鉴权", auth)
                     DetailDivider()
@@ -181,10 +197,7 @@ fun NodeDetailSheet(
                         },
                     )
                     DetailDivider()
-                    DetailRow(
-                        "连续失败",
-                        "${node.failCount} 次${if (node.isCoolingDown(now)) " · 冷却中" else ""}",
-                    )
+                    DetailRow("连续失败", failText)
                     DetailDivider()
                     DetailRow("接口能力", capability)
                 }
@@ -215,22 +228,24 @@ fun NodeDetailSheet(
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
-            Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                DetailAction(
-                    label = "编辑",
-                    icon = Icons.Rounded.Edit,
-                    onClick = onEdit,
-                    modifier = Modifier.weight(1f),
-                )
-                DetailAction(
-                    label = "删除",
-                    icon = Icons.Rounded.Delete,
-                    tint = MaterialTheme.colorScheme.error,
-                    onClick = onDelete,
-                    modifier = Modifier.weight(1f),
-                    risk = true,
-                )
+            if (!node.builtin) {
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    DetailAction(
+                        label = "编辑",
+                        icon = Icons.Rounded.Edit,
+                        onClick = onEdit,
+                        modifier = Modifier.weight(1f),
+                    )
+                    DetailAction(
+                        label = "删除",
+                        icon = Icons.Rounded.Delete,
+                        tint = MaterialTheme.colorScheme.error,
+                        onClick = onDelete,
+                        modifier = Modifier.weight(1f),
+                        risk = true,
+                    )
+                }
             }
 
             if (mode != CallMode.AUTO) {
@@ -250,6 +265,15 @@ fun NodeDetailSheet(
                         if (mode == CallMode.GROUP) onToggleGroup() else onSetManual()
                     },
                     modifier = Modifier.fillMaxWidth(),
+                )
+            }
+
+            if (node.builtin) {
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    "免配置直连微软语音服务，仍需联网；属非官方接口，可能受网络或服务策略影响；朗读文本会发送到微软服务。",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
@@ -781,7 +805,7 @@ fun GroupSelectSheet(
                                     }
                                 }
                                 Text(
-                                    "${node.group} · ${node.baseUrl}",
+                                    "${node.group} · ${nodeDisplayName(node.baseUrl)}",
                                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,

@@ -67,6 +67,7 @@ fun TtsNode.statusLabel(now: Long = System.currentTimeMillis()): String = when (
 
 fun TtsNode.secondaryLabel(now: Long = System.currentTimeMillis()): String {
     val testTime = relativeTimeLabel(lastChecked, now)
+    if (builtin) return "上次测试 $testTime"
     return when (uiState(now)) {
         NodeState.COOLING -> "失败 ${failCount.coerceAtLeast(1)} 次 · $testTime"
         NodeState.FAILED -> "失败 ${failCount.coerceAtLeast(1)} 次 · $testTime"
@@ -104,14 +105,26 @@ fun TtsNode.statusTone(now: Long = System.currentTimeMillis()): BadgeTone? =
  * 节点在调用模式中的角色标签；不承担角色时返回 null。
  *
  * @param mode 当前调用模式：
- * - [CallMode.AUTO]：仅当前节点显示「首选」，与是否在组内无关；
+ * - [CallMode.AUTO]：当前节点显示「首选」，与是否在组内无关；未停用的内置节点不是当前候选时显示「兜底」；
  * - [CallMode.GROUP]：先按 inGroup 限定可参与轮询的轮询池，池内当前节点显示「本轮」，其余可参与轮询的池内节点显示「轮询中」；
  * - [CallMode.MANUAL]：仅当前节点显示「当前手选」，与是否在组内无关。
  * @param isCurrent 该节点是否为当前选中/正在使用的节点。
  * @param inGroup 该节点是否属于可参与轮询的轮询池（已加入且未停用、未冷却）。
+ * @param isBuiltin 是否为应用内置节点。
+ * @param isDisabled 是否被用户停用。
  */
-fun roleLabel(mode: CallMode, isCurrent: Boolean, inGroup: Boolean): String? = when (mode) {
-    CallMode.AUTO -> if (isCurrent) "首选" else null
+fun roleLabel(
+    mode: CallMode,
+    isCurrent: Boolean,
+    inGroup: Boolean,
+    isBuiltin: Boolean = false,
+    isDisabled: Boolean = false,
+): String? = when (mode) {
+    CallMode.AUTO -> when {
+        isCurrent -> "首选"
+        isBuiltin && !isDisabled -> "兜底"
+        else -> null
+    }
     CallMode.GROUP -> when {
         !inGroup -> null
         isCurrent -> "本轮"
@@ -151,7 +164,13 @@ fun nodeBadges(
     val state = node.uiState(now)
     return NodeBadges(
         status = statusBadgeText(state),
-        role = roleLabel(mode, isCurrent, inPollingPool),
+        role = roleLabel(
+            mode,
+            isCurrent,
+            inPollingPool,
+            isBuiltin = node.builtin,
+            isDisabled = node.disabled,
+        ),
         statusTone = statusBadgeTone(state),
     )
 }
