@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import android.os.Build
 import com.pulse.tts.data.AudioCache
+import com.pulse.tts.data.BuiltinTtsClient
 import com.pulse.tts.data.LogStore
 import com.pulse.tts.data.NetworkMonitor
 import com.pulse.tts.data.NodePool
@@ -38,13 +39,14 @@ class AppContainer(context: Context) {
 
     // 网络层
     val api = TtsApiClient()
+    val builtinClient = BuiltinTtsClient()
     val networkMonitor = NetworkMonitor(appContext)
 
     // 缓存层
     val audioCache = AudioCache(appContext, settings)
 
     // 仓库层
-    val nodeRepository = NodeRepository(appContext, nodeStore, api)
+    val nodeRepository = NodeRepository(appContext, nodeStore, api, builtinClient)
     val voiceRepository = VoiceRepository(appContext, settings, api) { nodeRepository.nodes.value }
 
     // 调度层

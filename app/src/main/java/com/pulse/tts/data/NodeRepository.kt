@@ -32,6 +32,7 @@ class NodeRepository(
     private val context: Context,
     private val store: NodeStore,
     private val api: TtsApiClient,
+    private val builtin: BuiltinTtsClient,
 ) {
 
     private val _nodes = MutableStateFlow<List<TtsNode>>(emptyList())
@@ -51,6 +52,7 @@ class NodeRepository(
                     migrateLegacyIfNeeded()
                     val loaded = store.getAll()
                     _nodes.value = _nodes.value.fold(loaded) { acc, n -> acc.withUpserted(n) }
+                    seedBuiltinIfMissing()
                 }
             } catch (e: Exception) {
                 Log.e(TAG, "load nodes failed", e)
@@ -63,6 +65,14 @@ class NodeRepository(
     /** 等待首次加载完成（调度入口调用，避免启动瞬间误判“没有节点”） */
     suspend fun awaitReady() {
         ready.await()
+    }
+
+    /** 首次加载后确保存在内置节点；已存在时保留其停用状态与健康信息。 */
+    private fun seedBuiltinIfMissing() {
+        if (_nodes.value.any { it.builtin }) return
+        val node = builtinNode()
+        store.insertOrUpdate(node)
+        _nodes.update { it.withUpserted(node) }
     }
 
     fun get(id: String): TtsNode? = _nodes.value.find { it.id == id }
@@ -90,8 +100,11 @@ class NodeRepository(
     }
 
     fun delete(ids: Collection<String>) = synchronized(nodeLock) {
-        store.delete(ids)
-        _nodes.update { list -> list.filterNot { it.id in ids } }
+        val builtinIds = _nodes.value.filter { it.builtin }.map { it.id }.toSet()
+        val targets = ids.filterNot { it in builtinIds }
+        if (targets.isEmpty()) return@synchronized
+        store.delete(targets)
+        _nodes.update { list -> list.filterNot { it.id in targets } }
     }
 
     /** 批量启用/停用 */
@@ -111,7 +124,7 @@ class NodeRepository(
     fun clearCooldown(ids: Collection<String>): Int = synchronized(nodeLock) {
         if (ids.isEmpty()) return@synchronized 0
         val targets = _nodes.value.filter {
-            it.id in ids &&
+            it.id in ids && !it.builtin &&
                 (it.cooldownUntil != 0L || it.failCount != 0 || it.health == TtsNode.Health.FAIL)
         }
         if (targets.isEmpty()) return@synchronized 0
@@ -144,14 +157,16 @@ class NodeRepository(
         stats
     }
 
-    /** 编辑节点元信息（标签 / API Key / 分组）；改 Key 后保持原 keyless 判定，重新测试可刷新 */
+    /** 编辑节点元信息（标签 / API Key / 分组）；内置节点不可编辑。 */
     fun updateNodeMeta(
         id: String,
         label: String,
         apiKey: String?,
         group: String? = null,
     ) {
-        updateNode(id) { it.copy(label = label, apiKey = apiKey, group = group ?: it.group) }
+        updateNode(id) {
+            if (it.builtin) it else it.copy(label = label, apiKey = apiKey, group = group ?: it.group)
+        }
     }
 
     /** 纯保存：任意链接直接入库，不做网络请求；重复 URL 保留原节点运行期状态。 */
@@ -189,6 +204,7 @@ class NodeRepository(
     /** 探测已有节点并更新结果；探测期间节点被删或凭据/地址被改时保留最新状态。 */
     suspend fun probeAndUpdate(id: String): TtsNode? {
         val node = get(id) ?: return null
+        if (node.builtin) return probeBuiltinAndUpdate(id)
         val probed = api.probe(node.baseUrl, node.label, node.apiKey)
         return synchronized(nodeLock) {
             val latest = _nodes.value.firstOrNull { it.id == id } ?: return@synchronized null
@@ -198,6 +214,24 @@ class NodeRepository(
                 _nodes.update { it.withUpserted(merged) }
             }
             merged
+        }
+    }
+
+    /** 内置节点探测：只验证能否获取有效凭据，结果仅更新健康度、测试时间并清零失败与冷却。 */
+    private suspend fun probeBuiltinAndUpdate(id: String): TtsNode? {
+        val ok = builtin.probe().isSuccess
+        return synchronized(nodeLock) {
+            val latest = _nodes.value.firstOrNull { it.id == id } ?: return@synchronized null
+            if (!latest.builtin) return@synchronized null
+            val updated = latest.copy(
+                health = if (ok) TtsNode.Health.OK else TtsNode.Health.FAIL,
+                lastChecked = System.currentTimeMillis(),
+                failCount = 0,
+                cooldownUntil = 0,
+            )
+            store.insertOrUpdate(updated)
+            _nodes.update { it.withUpserted(updated) }
+            updated
         }
     }
 
@@ -262,6 +296,16 @@ class NodeRepository(
         val node = get(id)
             ?: return SpeedOutcome(SpeedResult(id, "", null, "节点不存在"))
         val label = node.label.ifBlank { node.baseUrl }
+        if (node.builtin) {
+            val started = System.currentTimeMillis()
+            val result = builtin.synthesize(TtsApiClient.SPEED_TEST_TEXT, SynthPrefs())
+            val finished = System.currentTimeMillis()
+            return if (result.isSuccess) {
+                SpeedOutcome(SpeedResult(id, label, finished - started, null), finished)
+            } else {
+                SpeedOutcome(SpeedResult(id, label, null, "测速失败"))
+            }
+        }
         val sample = api.measureSynthesisSpeed(node)
             ?: return SpeedOutcome(SpeedResult(id, label, null, "测速失败"))
         return SpeedOutcome(
