@@ -4,6 +4,9 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import java.util.UUID
 
+/** 内置兜底节点的默认音色（与普通节点默认音色一致） */
+const val BUILTIN_DEFAULT_VOICE = "zh-CN-XiaoxiaoNeural"
+
 /** 部署的 API 世代（探测时识别，展示为节点标签） */
 enum class ApiVersion {
     // 新版：有 /api/v1 路由（wanjq 等）
