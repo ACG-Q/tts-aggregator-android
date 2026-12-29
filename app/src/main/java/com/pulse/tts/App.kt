@@ -50,7 +50,9 @@ class AppContainer(context: Context) {
     val voiceRepository = VoiceRepository(appContext, settings, api) { nodeRepository.nodes.value }
 
     // 调度层
-    val nodePool = NodePool(nodeRepository, settings, logStore, api, networkMonitor, audioCache)
+    val nodePool = NodePool(
+        nodeRepository, settings, logStore, api, builtinClient, networkMonitor, audioCache,
+    )
 
     // 更新检查
     val updateClient = UpdateClient()

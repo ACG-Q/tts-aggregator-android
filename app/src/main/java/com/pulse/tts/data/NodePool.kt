@@ -26,6 +26,7 @@ class NodePool(
     private val settings: SettingsStore,
     private val logs: LogStore,
     private val api: TtsApiClient,
+    private val builtin: BuiltinTtsClient,
     private val network: NetworkState,
     private val cache: AudioCache,
 ) {
@@ -88,14 +89,18 @@ class NodePool(
             return Result.failure(IllegalStateException(NETWORK_UNAVAILABLE_MESSAGE))
         }
         val t0 = System.currentTimeMillis()
-        val bytes = api.synthesize(node, text, prefs, retries = SYNTH_RETRIES_PER_NODE)
+        val r: Result<ByteArray> = if (node.builtin) {
+            builtin.synthesize(text, prefs)
+        } else {
+            val bytes = api.synthesize(node, text, prefs, retries = SYNTH_RETRIES_PER_NODE)
+            if (bytes != null) Result.success(bytes)
+            else Result.failure(IllegalStateException("合成失败：${node.baseUrl}（v1/兼容端点均不可用）"))
+        }
         val ms = System.currentTimeMillis() - t0
-        val r = if (bytes != null) Result.success(bytes)
-        else Result.failure(IllegalStateException("合成失败：${node.baseUrl}（v1/兼容端点均不可用）"))
 
         r.onSuccess {
-            // 成功：清零失败计数与冷却（锁内读最新值）
-            health.onSuccess(node)
+            // 成功：普通节点清零失败计数与冷却；内置节点不参与健康统计
+            if (!node.builtin) health.onSuccess(node)
             cache.put(text, prefs, it)
             logs.insert(
                 CallLog(
@@ -111,7 +116,7 @@ class NodePool(
         r.onFailure {
             val online = network.isOnline()
             val err = if (online) it.message ?: it.javaClass.simpleName else NETWORK_UNAVAILABLE_MESSAGE
-            val state = if (online) {
+            val state = if (online && !node.builtin) {
                 health.onFailure(node, mode)
             } else {
                 AttemptState(failCount = 0, cooldownUntil = 0, triggeredCooldown = false)
@@ -283,39 +288,53 @@ class NodePool(
             return Result.failure(IllegalStateException(NETWORK_UNAVAILABLE_MESSAGE))
         }
         val cfg = config
-        if (cfg.manualFailCount >= FAIL_LIMIT) {
-            val message = "手选节点已连续失败 $FAIL_LIMIT 次，调用已停止。" +
-                "请在「节点」页重新测试该节点（测试成功即恢复），或更换手选节点。"
-            onEvent(SynthesisEvent.Failed(message, CallMode.MANUAL))
-            return Result.failure(IllegalStateException(message))
-        }
         val node = nodes.find { it.id == cfg.manualId }
             ?: run {
                 val message = "尚未选择手选节点，请在 节点列表 选择"
                 onEvent(SynthesisEvent.Failed(message, CallMode.MANUAL))
                 return Result.failure(IllegalStateException(message))
             }
-
+        // 手选停止检查只对普通节点生效；内置节点永不停止
+        if (!node.builtin && cfg.manualFailCount >= FAIL_LIMIT) {
+            val message = "手选节点已连续失败 $FAIL_LIMIT 次，调用已停止。" +
+                "请在「节点」页重新测试该节点（测试成功即恢复），或更换手选节点。"
+            onEvent(SynthesisEvent.Failed(message, CallMode.MANUAL))
+            return Result.failure(IllegalStateException(message))
+        }
+        val attemptNo = if (node.builtin) 1 else cfg.manualFailCount + 1
         onEvent(
             SynthesisEvent.AttemptStarted(
                 node = node,
-                attempt = cfg.manualFailCount + 1,
+                attempt = attemptNo,
                 total = 1,
                 mode = CallMode.MANUAL,
             ),
         )
         val t0 = System.currentTimeMillis()
-        val r = attempt(node, text, prefs, CallMode.MANUAL, attemptNo = cfg.manualFailCount + 1)
+        val r = attempt(node, text, prefs, CallMode.MANUAL, attemptNo = attemptNo)
         val elapsed = System.currentTimeMillis() - t0
         if (r.isSuccess) {
             onEvent(SynthesisEvent.Succeeded(node, elapsed, CallMode.MANUAL))
-            settings.updatePoolConfig { it.recordManualSuccess(node.id) }
+            settings.updatePoolConfig { it.recordManualSuccess(node.id, isBuiltin = node.builtin) }
             return Result.success(r.getOrNull()!!)
         }
 
         if (!network.isOnline()) {
             onEvent(SynthesisEvent.Offline)
             return Result.failure(IllegalStateException(NETWORK_UNAVAILABLE_MESSAGE))
+        }
+
+        val err = r.exceptionOrNull()?.message ?: "未知错误"
+        if (node.builtin) {
+            onEvent(
+                SynthesisEvent.AttemptFailed(
+                    node = node,
+                    error = err,
+                    willRetry = true,
+                    mode = CallMode.MANUAL,
+                ),
+            )
+            return Result.failure(IllegalStateException("内置节点调用失败：$err"))
         }
 
         var fails = cfg.manualFailCount + 1
@@ -331,7 +350,6 @@ class NodePool(
             }
             next
         }
-        val err = r.exceptionOrNull()?.message ?: "未知错误"
         if (!counted) {
             val willRetry = currentCount < FAIL_LIMIT
             onEvent(
@@ -374,21 +392,34 @@ class NodePool(
 }
 
 /**
- * 自动模式候选：排除异常/停用/冷却节点，健康优先、最近测试在前。
+ * 自动模式候选：普通节点按原规则过滤排序（异常 / 停用 / 冷却排除，健康优先、最近测试在前），
+ * 随后追加启用中的内置节点作为兜底（不受健康度与冷却影响，停用时排除）。
  * 抽成纯函数便于单测（无 Android 依赖）。
  */
-internal fun selectAutoCandidates(nodes: List<TtsNode>, now: Long): List<TtsNode> = nodes
-    .filter { it.health != TtsNode.Health.FAIL && !it.disabled && !it.isCoolingDown(now) }
-    .sortedWith(compareBy({ it.health.ordinal }, { -it.lastChecked }))
+internal fun selectAutoCandidates(nodes: List<TtsNode>, now: Long): List<TtsNode> {
+    val normal = nodes
+        .filter {
+            !it.builtin && it.health != TtsNode.Health.FAIL && !it.disabled && !it.isCoolingDown(now)
+        }
+        .sortedWith(compareBy({ it.health.ordinal }, { -it.lastChecked }))
+    val fallback = nodes.filter { it.builtin && !it.disabled }
+    return normal + fallback
+}
 
 /**
- * 自动模式无可用候选时的提示：只统计未停用的冷却节点；
+ * 自动模式无可用候选时的提示：只统计未停用的普通冷却节点；
  * 健康度 FAIL 的节点需重新测试通过才会回自动池，统一提示去节点页重新测试。
+ * 内置节点被停用时补充启用提示。
  */
 internal fun autoUnavailableMessage(nodes: List<TtsNode>, now: Long): String {
-    val cooling = nodes.count { !it.disabled && it.isCoolingDown(now) }
+    val cooling = nodes.count { !it.builtin && !it.disabled && it.isCoolingDown(now) }
     val msg = if (cooling > 0) "所有节点均不可用（$cooling 个冷却中）" else "没有可用节点"
-    return "$msg，请在「节点」页重新测试"
+    val base = "$msg，请在「节点」页重新测试"
+    return if (nodes.any { it.builtin && it.disabled }) {
+        "$base；内置兜底已停用，请在「节点」页启用或重新测试节点"
+    } else {
+        base
+    }
 }
 
 /**
