@@ -38,7 +38,8 @@ class NodeStore(context: Context) :
                 api_version INTEGER NOT NULL DEFAULT 2,
                 group_name TEXT NOT NULL DEFAULT '默认',
                 last_speed_ms INTEGER NOT NULL DEFAULT 0,
-                last_speed_at INTEGER NOT NULL DEFAULT 0
+                last_speed_at INTEGER NOT NULL DEFAULT 0,
+                builtin INTEGER NOT NULL DEFAULT 0
             )
             """.trimIndent(),
         )
@@ -69,6 +70,10 @@ class NodeStore(context: Context) :
             db.execSQL("ALTER TABLE nodes ADD COLUMN last_speed_ms INTEGER NOT NULL DEFAULT 0")
             db.execSQL("ALTER TABLE nodes ADD COLUMN last_speed_at INTEGER NOT NULL DEFAULT 0")
         }
+        // v5 → v6：内置节点标记
+        if (oldVersion < 6) {
+            db.execSQL("ALTER TABLE nodes ADD COLUMN builtin INTEGER NOT NULL DEFAULT 0")
+        }
     }
 
     // ---------- 行 <-> 模型 ----------
@@ -90,6 +95,7 @@ class NodeStore(context: Context) :
         put("group_name", group)
         put("last_speed_ms", lastSpeedMs)
         put("last_speed_at", lastSpeedAt)
+        put("builtin", if (builtin) 1 else 0)
     }
 
     private fun Cursor.toNode(): TtsNode = TtsNode(
@@ -111,6 +117,7 @@ class NodeStore(context: Context) :
         ],
         lastSpeedMs = getLong(getColumnIndexOrThrow("last_speed_ms")),
         lastSpeedAt = getLong(getColumnIndexOrThrow("last_speed_at")),
+        builtin = getInt(getColumnIndexOrThrow("builtin")) != 0,
     )
 
     private fun Cursor.getStringOrNull(col: String): String? {
@@ -151,9 +158,12 @@ class NodeStore(context: Context) :
         }
     }
 
-    /** 全量：健康度优先、最近测试在前（也是节点池的候选顺序） */
+    /** 全量：普通节点在前、内置节点固定最后，健康度优先、最近测试在前 */
     fun getAll(): List<TtsNode> = readableDatabase
-        .rawQuery("SELECT * FROM nodes ORDER BY health ASC, last_checked DESC", null)
+        .rawQuery(
+            "SELECT * FROM nodes ORDER BY builtin ASC, health ASC, last_checked DESC",
+            null,
+        )
         .use { c ->
             val list = ArrayList<TtsNode>(c.count)
             while (c.moveToNext()) list.add(c.toNode())
@@ -173,7 +183,7 @@ class NodeStore(context: Context) :
         val q = "%$query%"
         return readableDatabase.rawQuery(
             "SELECT * FROM nodes WHERE base_url LIKE ? OR label LIKE ? OR group_name LIKE ? " +
-                "ORDER BY health ASC, last_checked DESC LIMIT ? OFFSET ?",
+                "ORDER BY builtin ASC, health ASC, last_checked DESC LIMIT ? OFFSET ?",
             arrayOf(q, q, q, limit.toString(), offset.toString()),
         ).use { c ->
             val list = ArrayList<TtsNode>(c.count)
@@ -211,6 +221,6 @@ class NodeStore(context: Context) :
 
     companion object {
         private const val DB_NAME = "tts_nodes.db"
-        private const val DB_VERSION = 5
+        private const val DB_VERSION = 6
     }
 }

@@ -314,9 +314,11 @@ data class SpeedResult(
     val error: String?,
 )
 
-/** 与存储层 ORDER BY 一致：健康优先，其次最近测试时间倒序。 */
+/** 与存储层 ORDER BY 一致：普通节点在前、内置节点固定最后，其次健康优先、最近测试时间倒序。 */
 internal val NodeOrder: Comparator<TtsNode> =
-    compareBy<TtsNode> { it.health.ordinal }.thenByDescending { it.lastChecked }
+    compareBy<TtsNode> { it.builtin }
+        .thenBy { it.health.ordinal }
+        .thenByDescending { it.lastChecked }
 
 /** 本地增量更新列表，避免每次写入都重读全表。 */
 internal fun List<TtsNode>.withUpserted(node: TtsNode): List<TtsNode> =

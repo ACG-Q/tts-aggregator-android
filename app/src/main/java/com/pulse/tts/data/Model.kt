@@ -4,6 +4,10 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import java.util.UUID
 
+const val BUILTIN_NODE_ID = "builtin-azure-tts"
+const val BUILTIN_NODE_URL = "builtin://azure-tts"
+const val BUILTIN_NODE_LABEL = "内置兜底"
+
 /** 内置兜底节点的默认音色（与普通节点默认音色一致） */
 const val BUILTIN_DEFAULT_VOICE = "zh-CN-XiaoxiaoNeural"
 
@@ -36,6 +40,7 @@ data class TtsNode(
     @SerialName("apiVersion") val apiVersion: ApiVersion = ApiVersion.UNKNOWN,
     @SerialName("lastSpeedMs") val lastSpeedMs: Long = 0,      // 最近一次测速耗时（0=未测速）
     @SerialName("lastSpeedAt") val lastSpeedAt: Long = 0,      // 最近一次测速时间戳
+    @SerialName("builtin") val builtin: Boolean = false,       // 应用内置节点（不可编辑/删除）
 ) {
     enum class Health { OK, FAIL, UNKNOWN }
 
@@ -45,6 +50,22 @@ data class TtsNode(
 
     fun isCoolingDown(now: Long = System.currentTimeMillis()): Boolean = cooldownUntil > now
 }
+
+/** 创建应用内置兜底节点：固定 id 与占位地址，默认启用，初始健康度 UNKNOWN。 */
+fun builtinNode(): TtsNode = TtsNode(
+    id = BUILTIN_NODE_ID,
+    baseUrl = BUILTIN_NODE_URL,
+    label = BUILTIN_NODE_LABEL,
+    keyless = true,
+    health = TtsNode.Health.UNKNOWN,
+    defaultVoice = BUILTIN_DEFAULT_VOICE,
+    group = "内置",
+    builtin = true,
+)
+
+/** 节点地址 → 对外显示名：内置占位地址统一显示「内置兜底」，其余原样返回。 */
+fun nodeDisplayName(url: String): String =
+    if (url == BUILTIN_NODE_URL) BUILTIN_NODE_LABEL else url
 
 /**
  * Azure 中文音色英文人名 → 中文人名。
@@ -165,13 +186,13 @@ fun PoolConfig.withoutNodes(deletedIds: Collection<String>): PoolConfig {
     )
 }
 
-/** 手选节点失败一次；仅当它仍是当前手选时累计。 */
-fun PoolConfig.recordManualFailure(nodeId: String): PoolConfig =
-    if (manualId != nodeId) this else copy(manualFailCount = manualFailCount + 1)
+/** 手选节点失败一次；仅当它仍是当前手选且不是内置节点时累计。 */
+fun PoolConfig.recordManualFailure(nodeId: String, isBuiltin: Boolean = false): PoolConfig =
+    if (isBuiltin || manualId != nodeId) this else copy(manualFailCount = manualFailCount + 1)
 
-/** 手选节点成功；仅当它仍是当前手选时清零失败计数。 */
-fun PoolConfig.recordManualSuccess(nodeId: String): PoolConfig =
-    if (manualId != nodeId || manualFailCount == 0) this else copy(manualFailCount = 0)
+/** 手选节点成功；仅当它仍是当前手选且不是内置节点时清零失败计数。 */
+fun PoolConfig.recordManualSuccess(nodeId: String, isBuiltin: Boolean = false): PoolConfig =
+    if (isBuiltin || manualId != nodeId || manualFailCount == 0) this else copy(manualFailCount = 0)
 
 /** 探测成功的节点集合包含当前手选节点时恢复手选调用。 */
 fun PoolConfig.clearManualFailOnProbeSuccess(okIds: Collection<String>): PoolConfig =
@@ -226,6 +247,7 @@ internal fun TtsNode.mergeProbe(previous: TtsNode): TtsNode = copy(
     group = previous.group,
     lastSpeedMs = previous.lastSpeedMs,
     lastSpeedAt = previous.lastSpeedAt,
+    builtin = previous.builtin,
 )
 
 /**
