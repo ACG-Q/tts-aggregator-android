@@ -38,8 +38,12 @@ data class TtsNode(
     @SerialName("disabled") val disabled: Boolean = false,     // 用户手动禁用（不参与自动调度）
     @SerialName("group") val group: String = "默认",
     @SerialName("apiVersion") val apiVersion: ApiVersion = ApiVersion.UNKNOWN,
-    @SerialName("lastSpeedMs") val lastSpeedMs: Long = 0,      // 最近一次测速耗时（0=未测速）
+    @SerialName("lastSpeedMs") val lastSpeedMs: Long = 0,      // 最近一次测速平均完整往返（内置节点为平均 TCP 握手）
     @SerialName("lastSpeedAt") val lastSpeedAt: Long = 0,      // 最近一次测速时间戳
+    @SerialName("lastLatencyMs") val lastLatencyMs: Long = 0,  // 最近一次延迟测试总耗时（TCP 握手 + 轻量 HTTP）
+    @SerialName("lastLatencyTcpMs") val lastLatencyTcpMs: Long = 0, // 最近一次延迟测试的 TCP 握手耗时
+    @SerialName("lastSpeedTcpMs") val lastSpeedTcpMs: Long = 0, // 最近一次测速的平均 TCP 握手耗时
+    @SerialName("lastSpeedRounds") val lastSpeedRounds: Int = 0, // 最近一次测速成功轮数（0=未测）
     @SerialName("builtin") val builtin: Boolean = false,       // 应用内置节点（不可编辑/删除）
 ) {
     enum class Health { OK, FAIL, UNKNOWN }
@@ -233,7 +237,8 @@ enum class LogFilter { ALL, OK, FAIL, SWITCH }
 
 /**
  * 用探测结果更新节点，但保留运行期状态与用户配置：
- * id/label/disabled/冷却/失败计数/分组/测速不能被一次探测重置；
+ * id/label/disabled/冷却/失败计数/分组/测速明细不能被一次探测重置；
+ * 本次探测未带回的音色数、默认音色、API 版本沿用原值；
  * baseUrl 与 apiKey 始终以当前节点 [previous] 为准，不用探测快照覆盖。
  */
 internal fun TtsNode.mergeProbe(previous: TtsNode): TtsNode = copy(
@@ -247,7 +252,12 @@ internal fun TtsNode.mergeProbe(previous: TtsNode): TtsNode = copy(
     group = previous.group,
     lastSpeedMs = previous.lastSpeedMs,
     lastSpeedAt = previous.lastSpeedAt,
+    lastSpeedTcpMs = previous.lastSpeedTcpMs,
+    lastSpeedRounds = previous.lastSpeedRounds,
     builtin = previous.builtin,
+    voiceCount = if (voiceCount > 0) voiceCount else previous.voiceCount,
+    defaultVoice = if (defaultVoice.isNotBlank()) defaultVoice else previous.defaultVoice,
+    apiVersion = if (apiVersion != ApiVersion.UNKNOWN) apiVersion else previous.apiVersion,
 )
 
 /**

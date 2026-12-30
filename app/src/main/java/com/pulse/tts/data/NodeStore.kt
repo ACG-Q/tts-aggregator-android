@@ -39,6 +39,10 @@ class NodeStore(context: Context) :
                 group_name TEXT NOT NULL DEFAULT '默认',
                 last_speed_ms INTEGER NOT NULL DEFAULT 0,
                 last_speed_at INTEGER NOT NULL DEFAULT 0,
+                last_latency_ms INTEGER NOT NULL DEFAULT 0,
+                last_latency_tcp_ms INTEGER NOT NULL DEFAULT 0,
+                last_speed_tcp_ms INTEGER NOT NULL DEFAULT 0,
+                last_speed_rounds INTEGER NOT NULL DEFAULT 0,
                 builtin INTEGER NOT NULL DEFAULT 0
             )
             """.trimIndent(),
@@ -74,6 +78,13 @@ class NodeStore(context: Context) :
         if (oldVersion < 6) {
             db.execSQL("ALTER TABLE nodes ADD COLUMN builtin INTEGER NOT NULL DEFAULT 0")
         }
+        // v6 → v7：TCP 延迟与轻量测速明细
+        if (oldVersion < 7) {
+            db.execSQL("ALTER TABLE nodes ADD COLUMN last_latency_ms INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE nodes ADD COLUMN last_latency_tcp_ms INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE nodes ADD COLUMN last_speed_tcp_ms INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE nodes ADD COLUMN last_speed_rounds INTEGER NOT NULL DEFAULT 0")
+        }
     }
 
     // ---------- 行 <-> 模型 ----------
@@ -95,6 +106,10 @@ class NodeStore(context: Context) :
         put("group_name", group)
         put("last_speed_ms", lastSpeedMs)
         put("last_speed_at", lastSpeedAt)
+        put("last_latency_ms", lastLatencyMs)
+        put("last_latency_tcp_ms", lastLatencyTcpMs)
+        put("last_speed_tcp_ms", lastSpeedTcpMs)
+        put("last_speed_rounds", lastSpeedRounds)
         put("builtin", if (builtin) 1 else 0)
     }
 
@@ -117,6 +132,10 @@ class NodeStore(context: Context) :
         ],
         lastSpeedMs = getLong(getColumnIndexOrThrow("last_speed_ms")),
         lastSpeedAt = getLong(getColumnIndexOrThrow("last_speed_at")),
+        lastLatencyMs = getLong(getColumnIndexOrThrow("last_latency_ms")),
+        lastLatencyTcpMs = getLong(getColumnIndexOrThrow("last_latency_tcp_ms")),
+        lastSpeedTcpMs = getLong(getColumnIndexOrThrow("last_speed_tcp_ms")),
+        lastSpeedRounds = getInt(getColumnIndexOrThrow("last_speed_rounds")),
         builtin = getInt(getColumnIndexOrThrow("builtin")) != 0,
     )
 
@@ -221,6 +240,6 @@ class NodeStore(context: Context) :
 
     companion object {
         private const val DB_NAME = "tts_nodes.db"
-        private const val DB_VERSION = 6
+        private const val DB_VERSION = 7
     }
 }

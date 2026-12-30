@@ -22,6 +22,12 @@ class ProbeMergeTest {
         group: String = "默认",
         lastSpeedMs: Long = 0,
         lastSpeedAt: Long = 0,
+        lastLatencyMs: Long = 0,
+        lastLatencyTcpMs: Long = 0,
+        lastSpeedTcpMs: Long = 0,
+        lastSpeedRounds: Int = 0,
+        defaultVoice: String = "",
+        apiVersion: ApiVersion = ApiVersion.UNKNOWN,
     ) = TtsNode(
         id = id,
         baseUrl = baseUrl,
@@ -36,6 +42,12 @@ class ProbeMergeTest {
         group = group,
         lastSpeedMs = lastSpeedMs,
         lastSpeedAt = lastSpeedAt,
+        lastLatencyMs = lastLatencyMs,
+        lastLatencyTcpMs = lastLatencyTcpMs,
+        lastSpeedTcpMs = lastSpeedTcpMs,
+        lastSpeedRounds = lastSpeedRounds,
+        defaultVoice = defaultVoice,
+        apiVersion = apiVersion,
     )
 
     @Test
@@ -127,6 +139,58 @@ class ProbeMergeTest {
 
         val latestSame = node(id = "keep", baseUrl = "http://old", apiKey = "old-key", failCount = 2)
         assertEquals(probed.mergeProbe(latestSame), mergeProbeUpdate(snapshot, latestSame, probed))
+    }
+
+    @Test
+    fun `探测保留测速明细并更新延迟字段`() {
+        val previous = node(
+            lastSpeedMs = 320,
+            lastSpeedAt = 456,
+            lastSpeedTcpMs = 40,
+            lastSpeedRounds = 3,
+            voiceCount = 12,
+            defaultVoice = "zh-CN-XiaoxiaoNeural",
+            apiVersion = ApiVersion.V1,
+        )
+        val probed = node(
+            health = TtsNode.Health.OK,
+            lastLatencyMs = 88,
+            lastLatencyTcpMs = 21,
+            voiceCount = 0,
+            defaultVoice = "",
+            apiVersion = ApiVersion.UNKNOWN,
+        )
+
+        val merged = probed.mergeProbe(previous)
+
+        assertEquals(88L, merged.lastLatencyMs)
+        assertEquals(21L, merged.lastLatencyTcpMs)
+        assertEquals(320L, merged.lastSpeedMs)
+        assertEquals(456L, merged.lastSpeedAt)
+        assertEquals(40L, merged.lastSpeedTcpMs)
+        assertEquals(3, merged.lastSpeedRounds)
+        assertEquals(12, merged.voiceCount)
+        assertEquals("zh-CN-XiaoxiaoNeural", merged.defaultVoice)
+        assertEquals(ApiVersion.V1, merged.apiVersion)
+    }
+
+    @Test
+    fun `探测失败清零延迟并保留原能力信息`() {
+        val previous = node(
+            health = TtsNode.Health.OK,
+            voiceCount = 9,
+            apiVersion = ApiVersion.LEGACY,
+            lastLatencyMs = 70,
+        )
+        val probed = node(health = TtsNode.Health.FAIL, lastLatencyMs = 0, lastLatencyTcpMs = 0)
+
+        val merged = probed.mergeProbe(previous)
+
+        assertEquals(TtsNode.Health.FAIL, merged.health)
+        assertEquals(0L, merged.lastLatencyMs)
+        assertEquals(0L, merged.lastLatencyTcpMs)
+        assertEquals(9, merged.voiceCount)
+        assertEquals(ApiVersion.LEGACY, merged.apiVersion)
     }
 
     @Test
