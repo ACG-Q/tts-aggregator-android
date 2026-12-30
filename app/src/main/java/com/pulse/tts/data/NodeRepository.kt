@@ -20,6 +20,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.builtins.ListSerializer
 import java.io.File
 import java.util.UUID
+import kotlin.math.roundToLong
 
 /**
  * 节点仓库：节点 CRUD + 探测编排。
@@ -217,17 +218,26 @@ class NodeRepository(
         }
     }
 
-    /** 内置节点探测：只验证能否获取有效凭据，结果仅更新健康度、测试时间并清零失败与冷却。 */
+    /** 内置节点延迟测试：TCP 握手 dev 主机 + 凭据探测确认可用，写入健康度、测试时间与延迟明细。 */
     private suspend fun probeBuiltinAndUpdate(id: String): TtsNode? {
-        val ok = builtin.probe().isSuccess
+        val started = System.currentTimeMillis()
+        val tcpMs = api.tcpPing(BUILTIN_ENDPOINT_HOST, BUILTIN_ENDPOINT_PORT)
+        val ok = tcpMs != null && builtin.probe().isSuccess
+        val finished = System.currentTimeMillis()
         return synchronized(nodeLock) {
             val latest = _nodes.value.firstOrNull { it.id == id } ?: return@synchronized null
             if (!latest.builtin) return@synchronized null
             val updated = latest.copy(
                 health = if (ok) TtsNode.Health.OK else TtsNode.Health.FAIL,
-                lastChecked = System.currentTimeMillis(),
+                lastChecked = finished,
                 failCount = 0,
                 cooldownUntil = 0,
+                lastLatencyMs = if (ok && tcpMs != null) {
+                    (finished - started).coerceAtLeast(0L)
+                } else {
+                    0
+                },
+                lastLatencyTcpMs = if (ok && tcpMs != null) tcpMs else 0,
             )
             store.insertOrUpdate(updated)
             _nodes.update { it.withUpserted(updated) }
@@ -256,7 +266,7 @@ class NodeRepository(
     }
 
     /**
-     * 批量测速：固定短文本真实合成，并发 [SPEED_BATCH_SIZE] 个。
+     * 批量测速：每节点 3 轮「TCP 握手 + 轻量 HTTP 确认」，并发 [SPEED_BATCH_SIZE] 个。
      *
      * 只写最近测速字段，不修改健康度、失败计数或冷却，避免测速本身影响调度。
      */
@@ -276,7 +286,12 @@ class NodeRepository(
                     val completedAt = outcome.completedAt
                     val current = _nodes.value.firstOrNull { it.id == outcome.result.nodeId }
                         ?: return@mapNotNull null
-                    current.copy(lastSpeedMs = latencyMs, lastSpeedAt = completedAt)
+                    current.copy(
+                        lastSpeedMs = latencyMs,
+                        lastSpeedTcpMs = outcome.tcpMs ?: 0,
+                        lastSpeedRounds = outcome.rounds,
+                        lastSpeedAt = completedAt,
+                    )
                 }
                 if (updated.isNotEmpty()) {
                     store.insertOrUpdateAll(updated)
@@ -297,26 +312,36 @@ class NodeRepository(
             ?: return SpeedOutcome(SpeedResult(id, "", null, "节点不存在"))
         val label = node.label.ifBlank { node.baseUrl }
         if (node.builtin) {
-            val started = System.currentTimeMillis()
-            val result = builtin.synthesize(TtsApiClient.SPEED_TEST_TEXT, SynthPrefs())
-            val finished = System.currentTimeMillis()
-            return if (result.isSuccess) {
-                SpeedOutcome(SpeedResult(id, label, finished - started, null), finished)
-            } else {
-                SpeedOutcome(SpeedResult(id, label, null, "测速失败"))
+            val samples = mutableListOf<Long>()
+            repeat(TtsApiClient.SPEED_ROUNDS) {
+                api.tcpPing(BUILTIN_ENDPOINT_HOST, BUILTIN_ENDPOINT_PORT)?.let { samples += it }
             }
+            if (samples.isEmpty()) {
+                return SpeedOutcome(SpeedResult(id, label, null, "测速失败"))
+            }
+            val avg = samples.average().roundToLong()
+            return SpeedOutcome(
+                result = SpeedResult(id, label, avg, null),
+                completedAt = System.currentTimeMillis(),
+                tcpMs = avg,
+                rounds = samples.size,
+            )
         }
-        val sample = api.measureSynthesisSpeed(node)
+        val sample = api.measureSpeed(node)
             ?: return SpeedOutcome(SpeedResult(id, label, null, "测速失败"))
         return SpeedOutcome(
             result = SpeedResult(id, label, sample.latencyMs, null),
             completedAt = System.currentTimeMillis(),
+            tcpMs = sample.tcpMs,
+            rounds = sample.rounds,
         )
     }
 
     private data class SpeedOutcome(
         val result: SpeedResult,
         val completedAt: Long = 0L,
+        val tcpMs: Long? = null,
+        val rounds: Int = 0,
     )
 
     private fun migrateLegacyIfNeeded() {

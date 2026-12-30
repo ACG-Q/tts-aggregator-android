@@ -98,6 +98,10 @@ android {
     packaging {
         resources.excludes += "META-INF/*"
     }
+    testOptions {
+        // 本地单元测试直接调用带 android.util.Log 的生产代码时返回默认值，不抛 not mocked
+        unitTests.isReturnDefaultValues = true
+    }
 }
 
 kotlin {

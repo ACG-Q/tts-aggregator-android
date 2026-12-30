@@ -13,6 +13,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.util.concurrent.TimeUnit
+import kotlin.math.roundToLong
 
 /**
  * TTS 节点 HTTP 客户端：探测 / 元数据 / 音色 / 合成。
@@ -24,7 +25,14 @@ import java.util.concurrent.TimeUnit
  * - 新版 V1：/api/v1/{health,voices,tts}
  * - 老版：/tts、/voices（部分部署 /voices 挂起 → 短超时）
  */
-class TtsApiClient {
+class TtsApiClient(
+    // 轻量探测/元数据用：短超时（老版 /voices 部署实测挂起，不能拖死探测）
+    private val shortHttp: OkHttpClient = defaultShortHttp(),
+    private val tcpPingFn: suspend (host: String, port: Int) -> Long? = { host, port ->
+        tcpHandshakeMs(host, port)
+    },
+    private val clock: () -> Long = System::currentTimeMillis,
+) {
 
     // 合成用：允许较长等待（长文本服务端处理慢）
     private val http = OkHttpClient.Builder()
@@ -32,97 +40,89 @@ class TtsApiClient {
         .readTimeout(60, TimeUnit.SECONDS)
         .build()
 
-    // 探测/元数据用：短超时（老版 /voices 部署实测挂起，不能拖死探测）
-    private val shortHttp = OkHttpClient.Builder()
-        .connectTimeout(4, TimeUnit.SECONDS)
-        .readTimeout(6, TimeUnit.SECONDS)
-        .build()
-
-    // 测速用：固定短文本，避免等待过久；失败不重试，避免把超时放大
-    private val speedHttp = OkHttpClient.Builder()
-        .connectTimeout(4, TimeUnit.SECONDS)
-        .readTimeout(15, TimeUnit.SECONDS)
-        .callTimeout(20, TimeUnit.SECONDS)
-        .build()
-
     private val jsonType = "application/json; charset=utf-8".toMediaType()
 
     // ---------- 探测 ----------
 
     /**
-     * 全量探测一个节点：免Key判定 + 元数据。
-     * 返回带 health/lastChecked/音色数/API 世代的节点（保留入参 id/label/apiKey）。
+     * 轻量延迟探测：TCP 握手计时 + 一次轻量 HTTP 确认（不重试、不拉音色）。
+     * 返回带 health/lastChecked/延迟/版本/keyless 的节点（保留入参 id/label/apiKey）。
      */
     suspend fun probe(base: String, label: String = "", apiKey: String? = null): TtsNode =
         withContext(Dispatchers.IO) {
             val url = base.removeTrailingSlash()
-            val keyless = probeKeyless(url, apiKey)
-            val meta = fetchMeta(url, apiKey)
-            Log.d(TAG, "probe: $url keyless=$keyless meta=${meta != null} ver=${meta?.version}")
+            val parsed = url.toHttpUrlOrNull()
+            val tcpMs = parsed?.let { tcpPingFn(it.host, it.port) }
+            val confirm = if (tcpMs != null) confirmHttp(url, apiKey) else null
+            val ok = confirm != null && tcpMs != null
+            Log.d(TAG, "probe: $url ok=$ok ver=${confirm?.version}")
             TtsNode(
                 baseUrl = url,
                 label = label,
-                keyless = keyless && apiKey.isNullOrBlank(),
+                keyless = confirm != null && confirm.keyless && apiKey.isNullOrBlank(),
                 apiKey = apiKey,
-                health = if (meta != null || keyless) TtsNode.Health.OK else TtsNode.Health.FAIL,
-                lastChecked = System.currentTimeMillis(),
-                defaultVoice = meta?.defaultVoice ?: DEFAULT_VOICE,
-                voiceCount = meta?.voiceCount ?: 0,
-                apiVersion = meta?.version ?: ApiVersion.UNKNOWN,
+                health = if (ok) TtsNode.Health.OK else TtsNode.Health.FAIL,
+                lastChecked = clock(),
+                apiVersion = confirm?.version ?: ApiVersion.UNKNOWN,
+                lastLatencyMs = if (ok) tcpMs + confirm!!.elapsedMs else 0,
+                lastLatencyTcpMs = if (ok) tcpMs!! else 0,
             )
         }
 
-    /** 免 Key 判定：GET {base}/tts → 400 + "必须提供文本参数" ⇒ 免 Key 可用（该端点秒回，用短超时） */
-    private suspend fun probeKeyless(base: String, apiKey: String?): Boolean {
-        val url = authUrl("$base/tts", apiKey) ?: return false
-        return retry {
-            val resp = shortHttp.newCall(Request.Builder().url(url).get().build()).await()
-            resp.use {
-                it.code == 400 && (it.body?.string()?.contains("必须提供文本参数") == true)
-            }
-        } ?: false
-    }
-
     /**
-     * 元数据（新老版本回退，健康度优先）：
-     * 1. health 快速判版本（新老部署都秒回，老版 404）
-     * 2. 新版：/api/v1/voices 拿音色数
-     * 3. 老版：/voices 拿音色数（部分部署该端点极慢 → 短超时，失败不影响健康判定，
-     *    因为 keyless（/tts 可达）已足够证明老版节点可用）
+     * 轻量 HTTP 确认（单次、不重试）：
+     * 1. GET /api/v1/health：2xx → V1 可用；404 → 尝试老版；其余状态或网络错误 → 失败
+     * 2. GET /tts（无参数）：400 + "必须提供文本参数" → 老版免 Key 可用；2xx → 老版可用；其余 → 失败
      */
-    private suspend fun fetchMeta(base: String, apiKey: String?): NodeMeta? {
+    private suspend fun confirmHttp(base: String, apiKey: String?): ConfirmResult? {
+        val started = clock()
         val healthUrl = authUrl("$base/api/v1/health", apiKey) ?: return null
-        val isV1 = retry {
-            shortHttp.newCall(Request.Builder().url(healthUrl).get().build()).await()
-                .use { it.isSuccessful }
-        } ?: return null // 连 health 都不通 → 无法判定
-
-        if (isV1) {
-            // 新版：拉音色数（失败也判 V1 可用）
-            val voicesUrl = authUrl("$base/api/v1/voices", apiKey) ?: return NodeMeta(0, DEFAULT_VOICE, ApiVersion.V1)
-            val meta = retry {
-                shortHttp.newCall(Request.Builder().url(voicesUrl).get().build()).await()
-                    .use {
-                        if (!it.isSuccessful) return@retry null
-                        NodeMeta(AppJson.parseToJsonElement(it.body!!.string()).jsonArray.size, DEFAULT_VOICE, ApiVersion.V1)
-                    }
-            }
-            return meta ?: NodeMeta(0, DEFAULT_VOICE, ApiVersion.V1)
-        }
-
-        // 老版：/voices 部分部署极慢（实测挂起），短超时拉取，失败不影响健康
-        val legacyVoicesUrl = authUrl("$base/voices", apiKey) ?: return NodeMeta(0, DEFAULT_VOICE, ApiVersion.LEGACY)
-        val meta = retry(times = 2) {
-            shortHttp.newCall(Request.Builder().url(legacyVoicesUrl).get().build()).await()
-                .use {
-                    if (!it.isSuccessful) return@retry null
-                    NodeMeta(AppJson.parseToJsonElement(it.body!!.string()).jsonArray.size, DEFAULT_VOICE, ApiVersion.LEGACY)
+        val health = catchingCancellable {
+            shortHttp.newCall(Request.Builder().url(healthUrl).get().build()).await().use { resp ->
+                when {
+                    resp.isSuccessful -> HealthCheck.Ok
+                    resp.code == 404 -> HealthCheck.NotFound
+                    else -> HealthCheck.Failed
                 }
+            }
+        } ?: HealthCheck.Failed
+        when (health) {
+            HealthCheck.Ok -> return ConfirmResult(
+                version = ApiVersion.V1,
+                keyless = false,
+                elapsedMs = (clock() - started).coerceAtLeast(0L),
+            )
+            HealthCheck.Failed -> return null
+            HealthCheck.NotFound -> Unit
         }
-        return meta ?: NodeMeta(0, DEFAULT_VOICE, ApiVersion.LEGACY)
+        val ttsUrl = authUrl("$base/tts", apiKey) ?: return null
+        val legacy = catchingCancellable {
+            shortHttp.newCall(Request.Builder().url(ttsUrl).get().build()).await().use { resp ->
+                when {
+                    resp.code == 400 && resp.body?.string()?.contains("必须提供文本参数") == true ->
+                        LegacyCheck(available = true, keyless = true)
+                    resp.isSuccessful -> LegacyCheck(available = true, keyless = false)
+                    else -> LegacyCheck(available = false, keyless = false)
+                }
+            }
+        } ?: return null
+        if (!legacy.available) return null
+        return ConfirmResult(
+            version = ApiVersion.LEGACY,
+            keyless = legacy.keyless,
+            elapsedMs = (clock() - started).coerceAtLeast(0L),
+        )
     }
 
-    data class NodeMeta(val voiceCount: Int, val defaultVoice: String, val version: ApiVersion)
+    private sealed interface HealthCheck {
+        data object Ok : HealthCheck
+        data object NotFound : HealthCheck
+        data object Failed : HealthCheck
+    }
+
+    private data class LegacyCheck(val available: Boolean, val keyless: Boolean)
+
+    private data class ConfirmResult(val version: ApiVersion, val keyless: Boolean, val elapsedMs: Long)
 
     // ---------- 音色 ----------
 
@@ -168,26 +168,36 @@ class TtsApiClient {
     }
 
     /**
-     * 端到端短文本测速：与真实朗读一样走合成端点，计时包含网络与生成耗时。
-     * 不重试，失败返回 null；不修改节点健康度。
+     * 轻量测速：连续 [rounds] 轮「TCP 握手 + 轻量 HTTP 确认」，成功轮取平均。
+     * 不重试、不改健康度；全部失败返回 null。
      */
-    suspend fun measureSynthesisSpeed(
-        node: TtsNode,
-        text: String = SPEED_TEST_TEXT,
-    ): SpeedSample? = withContext(Dispatchers.IO) {
-        val started = System.currentTimeMillis()
-        val bytes = postAny(node, text, SynthPrefs(), node.v1TtsEndpoint, speedHttp)
-            ?: postAny(node, text, SynthPrefs(), node.ttsEndpoint, speedHttp)
-            ?: getSynthesize(node, text, SynthPrefs(), speedHttp)
-        if (bytes == null) {
-            Log.w(TAG, "speed test failed: ${node.baseUrl}")
-            null
-        } else {
-            SpeedSample(System.currentTimeMillis() - started, bytes.size)
+    suspend fun measureSpeed(node: TtsNode, rounds: Int = SPEED_ROUNDS): SpeedSample? =
+        withContext(Dispatchers.IO) {
+            val base = node.baseUrl.removeTrailingSlash()
+            val parsed = base.toHttpUrlOrNull() ?: return@withContext null
+            val roundTrips = mutableListOf<Long>()
+            val tcpSamples = mutableListOf<Long>()
+            repeat(rounds) {
+                val tcpMs = tcpPingFn(parsed.host, parsed.port) ?: return@repeat
+                val confirm = confirmHttp(base, node.apiKey) ?: return@repeat
+                tcpSamples += tcpMs
+                roundTrips += tcpMs + confirm.elapsedMs
+            }
+            if (roundTrips.isEmpty()) {
+                Log.w(TAG, "speed test failed: ${node.baseUrl}")
+                return@withContext null
+            }
+            SpeedSample(
+                latencyMs = roundTrips.average().roundToLong(),
+                tcpMs = tcpSamples.average().roundToLong(),
+                rounds = roundTrips.size,
+            )
         }
-    }
 
-    data class SpeedSample(val latencyMs: Long, val bytes: Int)
+    /** 到指定主机端口的纯 TCP 握手耗时（内置节点延迟测试与测速用）。 */
+    suspend fun tcpPing(host: String, port: Int): Long? = tcpPingFn(host, port)
+
+    data class SpeedSample(val latencyMs: Long, val tcpMs: Long, val rounds: Int)
 
     /**
      * POST 合成：先发字符串 rate/pitch，被服务端拒绝（400/415/422）再用数字重试一次。
@@ -291,7 +301,13 @@ class TtsApiClient {
         private const val TAG = "TTS-Agg"
         const val DEFAULT_VOICE = "zh-CN-XiaoxiaoNeural"
         private const val SYNTH_RETRIES = 3
-        const val SPEED_TEST_TEXT = "这是速度测试，一二三四五六七八九十。"
+        const val SPEED_ROUNDS = 3
+
+        /** 探测/轻量确认用短超时客户端 */
+        fun defaultShortHttp(): OkHttpClient = OkHttpClient.Builder()
+            .connectTimeout(4, TimeUnit.SECONDS)
+            .readTimeout(6, TimeUnit.SECONDS)
+            .build()
     }
 }
 

@@ -25,6 +25,10 @@ const val BUILTIN_OUTPUT_FORMAT = "audio-24khz-48kbitrate-mono-mp3"
 const val BUILTIN_TOKEN_REFRESH_AHEAD_MS = 5 * 60_000L
 const val BUILTIN_MAX_TEXT_CHARS = 65535
 
+/** 内置节点 TCP 测速目标（与凭据端点同主机） */
+const val BUILTIN_ENDPOINT_HOST = "dev.microsofttranslator.com"
+const val BUILTIN_ENDPOINT_PORT = 443
+
 private const val SIGN_PREFIX = "MSTranslatorAndroidApp"
 
 /** 凭据请求签名用的 UTC 时间串：英文格式小写后追加 `gmt`。 */

@@ -42,6 +42,9 @@ class NodesViewModel(
     private val _busyNodeIds = MutableStateFlow<Set<String>>(emptySet())
     val busyNodeIds: StateFlow<Set<String>> = _busyNodeIds
 
+    private val _speedBusyIds = MutableStateFlow<Set<String>>(emptySet())
+    val speedBusyIds: StateFlow<Set<String>> = _speedBusyIds
+
     private val _importing = MutableStateFlow(false)
     val importing: StateFlow<Boolean> = _importing
 
@@ -56,7 +59,8 @@ class NodesViewModel(
                     settings.updatePoolConfig { it.clearManualFailOnProbeSuccess(listOf(id)) }
                 }
                 when (node?.health) {
-                    TtsNode.Health.OK -> "连接正常"
+                    TtsNode.Health.OK -> node.lastLatencyMs.takeIf { it > 0 }
+                        ?.let { "连接正常 · 延迟 $it ms" } ?: "连接正常"
                     TtsNode.Health.FAIL -> "连接测试失败"
                     else -> "测试完成"
                 }
@@ -199,7 +203,7 @@ class NodesViewModel(
                     .map { it.id }
                 settings.updatePoolConfig { it.clearManualFailOnProbeSuccess(okIds) }
                 val ok = okIds.size
-                "测试完成：${ids.size} 个节点，健康 $ok 个"
+                "测延迟完成：${ids.size} 个节点，正常 $ok 个"
             } catch (e: Exception) {
                 Log.w(TAG, "testNodes failed", e)
                 "测试失败：${e.message ?: "未知错误"}"
@@ -215,6 +219,7 @@ class NodesViewModel(
         if (!network.isOnline()) return onDone(NETWORK_UNAVAILABLE_MESSAGE)
         viewModelScope.launch(Dispatchers.IO) {
             _busyNodeIds.value = ids.toSet()
+            _speedBusyIds.value = ids.toSet()
             val message = try {
                 val results = repo.speedTest(ids.toList())
                 val ok = results.filter { it.latencyMs != null }
@@ -229,6 +234,7 @@ class NodesViewModel(
                 "测速失败：${e.message ?: "未知错误"}"
             } finally {
                 _busyNodeIds.value = emptySet()
+                _speedBusyIds.value = emptySet()
             }
             withContext(Dispatchers.Main) { onDone(message) }
         }
