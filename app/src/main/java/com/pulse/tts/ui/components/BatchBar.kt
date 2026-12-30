@@ -1,17 +1,28 @@
 package com.pulse.tts.ui.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.FileDownload
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -21,7 +32,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
 @Composable
 fun BatchBar(
@@ -72,28 +85,37 @@ fun BatchBar(
                     )
                 }
             }
-            Spacer(Modifier.size(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                BarAction("测试", onTest, selectedCount > 0, Modifier.weight(1f))
-                BarAction("测速", onSpeed, selectedCount > 0, Modifier.weight(1f))
-                BarAction("停用", onDisable, selectedCount > 0, Modifier.weight(1f))
-            }
-            Spacer(Modifier.size(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (showClearCooldown) {
-                    BarAction("解除冷却", onClearCooldown, selectedCount > 0, Modifier.weight(1f))
+            val enabled = selectedCount > 0
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    BarIconAction("测延迟", Icons.Rounded.Refresh, onTest, enabled, tint = MaterialTheme.colorScheme.primary)
+                    BarIconAction("测速", Icons.Rounded.Speed, onSpeed, enabled, tint = MaterialTheme.colorScheme.primary)
+                    BarIconAction("停用", Icons.Rounded.Pause, onDisable, enabled)
+                    if (showClearCooldown) {
+                        BarIconAction("解除冷却", Icons.Rounded.Schedule, onClearCooldown, enabled)
+                    }
+                    if (showExportAction) {
+                        BarIconAction("导出", Icons.Rounded.FileDownload, onExport, enabled)
+                    }
                 }
-                if (showExportAction) {
-                    BarAction("导出", onExport, selectedCount > 0, Modifier.weight(1f))
-                }
-                BarAction(
-                    "删除",
-                    onDelete,
-                    selectedCount > 0,
-                    Modifier.weight(1f),
-                    tint = MaterialTheme.colorScheme.error,
-                    risk = true,
+                Box(
+                    Modifier
+                        .padding(horizontal = 6.dp)
+                        .width(1.dp)
+                        .height(34.dp)
+                        .background(MaterialTheme.colorScheme.outlineVariant),
                 )
+                BarIconAction("删除", Icons.Rounded.Delete, onDelete, enabled, tint = MaterialTheme.colorScheme.error, risk = true)
             }
         }
     }
@@ -128,6 +150,43 @@ private fun BarAction(
             Text(
                 label,
                 style = MaterialTheme.typography.labelMedium,
+            )
+        }
+    }
+}
+
+@Composable
+private fun BarIconAction(
+    label: String,
+    icon: ImageVector,
+    onClick: () -> Unit,
+    enabled: Boolean,
+    tint: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    risk: Boolean = false,
+) {
+    val haptics = LocalAppHaptics.current
+    val alpha = if (enabled) 1f else 0.4f
+    Surface(
+        onClick = {
+            if (risk) haptics.longPress() else haptics.tap()
+            onClick()
+        },
+        enabled = enabled,
+        modifier = Modifier.width(58.dp),
+        shape = RoundedCornerShape(11.dp),
+        color = Color.Transparent,
+        contentColor = tint.copy(alpha = alpha),
+    ) {
+        Column(
+            modifier = Modifier.padding(vertical = 7.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Icon(icon, contentDescription = null, modifier = Modifier.size(19.dp))
+            Spacer(Modifier.height(4.dp))
+            Text(
+                label,
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                maxLines = 1,
             )
         }
     }

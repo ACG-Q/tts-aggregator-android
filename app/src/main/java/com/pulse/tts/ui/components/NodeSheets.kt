@@ -28,6 +28,7 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -63,7 +64,9 @@ import com.pulse.tts.ui.theme.MonoTextStyle
 import com.pulse.tts.ui.util.BadgeTone
 import com.pulse.tts.ui.util.NodeBadges
 import com.pulse.tts.ui.util.NodeState
+import com.pulse.tts.ui.util.latencyDetailLabel
 import com.pulse.tts.ui.util.relativeTimeLabel
+import com.pulse.tts.ui.util.speedDetailLabel
 import com.pulse.tts.ui.util.statusBadge
 import com.pulse.tts.ui.util.statusLabel
 import com.pulse.tts.ui.util.statusTone
@@ -78,11 +81,12 @@ fun NodeDetailSheet(
     badges: NodeBadges,
     inGroup: Boolean,
     isManual: Boolean,
-    latencyMs: Long?,
     now: Long,
     testing: Boolean,
+    speeding: Boolean,
     onDismiss: () -> Unit,
     onTest: () -> Unit,
+    onSpeed: () -> Unit,
     onClearCooldown: () -> Unit,
     onToggleDisabled: () -> Unit,
     onToggleGroup: () -> Unit,
@@ -92,8 +96,8 @@ fun NodeDetailSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val state = node.uiState(now)
-    val status = if (state == NodeState.AVAILABLE && latencyMs != null) {
-        "可用 · $latencyMs ms"
+    val status = if (state == NodeState.AVAILABLE && node.lastLatencyMs > 0) {
+        "可用 · 延迟 ${node.lastLatencyMs} ms"
     } else {
         node.statusLabel(now)
     }
@@ -188,14 +192,9 @@ fun NodeDetailSheet(
                     DetailDivider()
                     DetailRow("上次测试", relativeTimeLabel(node.lastChecked, now))
                     DetailDivider()
-                    DetailRow(
-                        "最近测速",
-                        if (node.lastSpeedMs > 0) {
-                            "${node.lastSpeedMs} ms · ${relativeTimeLabel(node.lastSpeedAt, now)}"
-                        } else {
-                            "未测速"
-                        },
-                    )
+                    DetailRow("延迟测试", node.latencyDetailLabel() ?: "未测试")
+                    DetailDivider()
+                    DetailRow("最近测速", node.speedDetailLabel(now) ?: "未测速")
                     DetailDivider()
                     DetailRow("连续失败", failText)
                     DetailDivider()
@@ -206,18 +205,38 @@ fun NodeDetailSheet(
             Spacer(Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 DetailAction(
-                    label = if (testing) "测试中…" else "测试连接",
+                    label = if (testing) "测延迟中…" else "测延迟",
                     icon = Icons.Rounded.Refresh,
                     loading = testing,
+                    enabled = !(testing || speeding),
                     onClick = onTest,
                     modifier = Modifier.weight(1f),
                 )
+                DetailAction(
+                    label = if (speeding) "测速中…" else "测速",
+                    icon = Icons.Rounded.Speed,
+                    loading = speeding,
+                    enabled = !(testing || speeding),
+                    onClick = onSpeed,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 DetailAction(
                     label = if (node.disabled) "启用节点" else "停用节点",
                     icon = if (node.disabled) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
                     onClick = onToggleDisabled,
                     modifier = Modifier.weight(1f),
                 )
+                if (!node.builtin) {
+                    DetailAction(
+                        label = "编辑",
+                        icon = Icons.Rounded.Edit,
+                        onClick = onEdit,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
             }
             if (node.isCoolingDown(now)) {
                 Spacer(Modifier.height(8.dp))
@@ -230,22 +249,14 @@ fun NodeDetailSheet(
             }
             if (!node.builtin) {
                 Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    DetailAction(
-                        label = "编辑",
-                        icon = Icons.Rounded.Edit,
-                        onClick = onEdit,
-                        modifier = Modifier.weight(1f),
-                    )
-                    DetailAction(
-                        label = "删除",
-                        icon = Icons.Rounded.Delete,
-                        tint = MaterialTheme.colorScheme.error,
-                        onClick = onDelete,
-                        modifier = Modifier.weight(1f),
-                        risk = true,
-                    )
-                }
+                DetailAction(
+                    label = "删除",
+                    icon = Icons.Rounded.Delete,
+                    tint = MaterialTheme.colorScheme.error,
+                    onClick = onDelete,
+                    modifier = Modifier.fillMaxWidth(),
+                    risk = true,
+                )
             }
 
             if (mode != CallMode.AUTO) {

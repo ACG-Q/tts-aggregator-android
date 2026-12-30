@@ -109,12 +109,9 @@ import com.pulse.tts.ui.components.PulseMainHeader
 import com.pulse.tts.ui.theme.MonoTextStyle
 import com.pulse.tts.ui.theme.LocalStatusColors
 import com.pulse.tts.ui.util.BadgeTone
-import com.pulse.tts.ui.util.NodeState
+import com.pulse.tts.ui.util.cardMeta
 import com.pulse.tts.ui.util.nodeBadges
 import com.pulse.tts.ui.util.nodeSummary
-import com.pulse.tts.ui.util.relativeTimeLabel
-import com.pulse.tts.ui.util.secondaryLabel
-import com.pulse.tts.ui.util.statusLabel
 import com.pulse.tts.ui.util.uiState
 import com.pulse.tts.ui.util.validateNodeDraft
 import com.pulse.tts.viewmodel.NodesViewModel
@@ -140,10 +137,10 @@ fun NodesScreen(
     val online by vm.online.collectAsState()
     val groups = remember(nodes) { knownGroups(nodes) }
     val config by vm.poolConfig.collectAsState()
-    val callLogs by vm.callLogs.collectAsState()
     val adding by vm.adding.collectAsState()
     val importing by vm.importing.collectAsState()
     val busyNodeIds by vm.busyNodeIds.collectAsState()
+    val speedBusyIds by vm.speedBusyIds.collectAsState()
     var showAdd by remember { mutableStateOf(false) }
     var showBatchAdd by remember { mutableStateOf(false) }
     var showGroupSelect by remember { mutableStateOf(false) }
@@ -177,14 +174,6 @@ fun NodesScreen(
                 exitSelection()
             }.onFailure {
                 onToast("导出失败：${it.message ?: "未知错误"}")
-            }
-        }
-    }
-
-    val latencyByUrl = remember(callLogs) {
-        buildMap {
-            callLogs.forEach { log ->
-                if (log.success && log.nodeUrl !in this) put(log.nodeUrl, log.latencyMs)
             }
         }
     }
@@ -294,7 +283,6 @@ fun NodesScreen(
                             statusBadge = badges.status,
                             statusTone = badges.statusTone,
                             roleBadge = badges.role,
-                            latencyMs = latencyByUrl[node.baseUrl],
                             now = now,
                             selectMode = selectMode,
                             checked = node.id in selected,
@@ -477,11 +465,12 @@ fun NodesScreen(
             badges = detailBadges,
             inGroup = detailNode.id in config.groupIds,
             isManual = detailNode.id == config.manualId,
-            latencyMs = latencyByUrl[detailNode.baseUrl],
             now = now,
-            testing = detailNode.id in busyNodeIds,
+            testing = detailNode.id in busyNodeIds && detailNode.id !in speedBusyIds,
+            speeding = detailNode.id in speedBusyIds,
             onDismiss = { detailId = null },
             onTest = { vm.testNode(detailNode.id, onToast) },
+            onSpeed = { vm.testSpeed(listOf(detailNode.id), onToast) },
             onClearCooldown = { vm.clearCooldown(listOf(detailNode.id), onToast) },
             onToggleDisabled = {
                 vm.setDisabled(detailNode.id, !detailNode.disabled, onToast)
@@ -733,7 +722,6 @@ private fun NodeCard(
     statusBadge: String?,
     statusTone: BadgeTone?,
     roleBadge: String?,
-    latencyMs: Long?,
     now: Long,
     selectMode: Boolean,
     checked: Boolean,
@@ -746,13 +734,7 @@ private fun NodeCard(
     modifier: Modifier = Modifier,
 ) {
     val state = node.uiState(now)
-    val speed = node.lastSpeedMs.takeIf { it > 0 }
-    val meta = when {
-        node.builtin -> "内置 · 微软 TTS · 免配置"
-        state == NodeState.AVAILABLE && speed != null -> "测速 $speed ms · ${node.group}"
-        latencyMs != null && state == NodeState.AVAILABLE -> "$latencyMs ms · ${node.group}"
-        else -> "${node.statusLabel(now)} · ${node.group}"
-    }
+    val meta = node.cardMeta(now)
     val addressText = if (node.builtin) "直连微软语音 · 需联网" else node.baseUrl
 
     Surface(

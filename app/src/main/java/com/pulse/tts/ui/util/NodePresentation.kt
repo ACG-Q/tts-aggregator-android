@@ -75,9 +75,52 @@ fun TtsNode.secondaryLabel(now: Long = System.currentTimeMillis()): String {
     }
 }
 
-/** 最近测速文案；未测速返回 null。 */
-fun TtsNode.speedLabel(now: Long = System.currentTimeMillis()): String? =
-    lastSpeedMs.takeIf { it > 0 }?.let { "测速 $it ms · ${relativeTimeLabel(lastSpeedAt, now)}" }
+/** 卡片 meta 行：可用时分开显示延迟与测速；内置节点带「内置」前缀。 */
+fun TtsNode.cardMeta(now: Long = System.currentTimeMillis()): String {
+    val latency = lastLatencyMs.takeIf { it > 0 }
+    val speed = lastSpeedMs.takeIf { it > 0 }
+    val metrics = listOfNotNull(
+        latency?.let { "延迟 $it ms" },
+        speed?.let { "测速 $it ms" },
+    )
+    if (builtin) {
+        return if (metrics.isEmpty()) {
+            "内置 · 微软 TTS · 免配置"
+        } else {
+            (listOf("内置") + metrics).joinToString(" · ")
+        }
+    }
+    return if (uiState(now) == NodeState.AVAILABLE && metrics.isNotEmpty()) {
+        (metrics + group).joinToString(" · ")
+    } else {
+        "${statusLabel(now)} · $group"
+    }
+}
+
+/** 详情「延迟测试」文案；未测试返回 null。 */
+fun TtsNode.latencyDetailLabel(): String? {
+    val ms = lastLatencyMs.takeIf { it > 0 } ?: return null
+    val tcp = lastLatencyTcpMs.takeIf { it > 0 }
+    return if (tcp != null) "$ms ms · TCP 握手 $tcp ms" else "$ms ms"
+}
+
+/** 详情「最近测速」文案；未测速返回 null。内置节点只测 TCP，不重复写握手耗时。 */
+fun TtsNode.speedDetailLabel(now: Long = System.currentTimeMillis()): String? {
+    val ms = lastSpeedMs.takeIf { it > 0 } ?: return null
+    val time = relativeTimeLabel(lastSpeedAt, now)
+    val rounds = lastSpeedRounds.takeIf { it > 0 }
+    if (builtin) {
+        return if (rounds != null) "$ms ms · TCP $rounds 轮平均 · $time" else "$ms ms · $time"
+    }
+    val tcp = lastSpeedTcpMs.takeIf { it > 0 }
+    val parts = buildList {
+        add("$ms ms")
+        if (tcp != null) add("TCP 握手 $tcp ms")
+        if (rounds != null) add("$rounds 轮平均")
+        add(time)
+    }
+    return parts.joinToString(" · ")
+}
 
 private fun statusBadgeText(state: NodeState): String? = when (state) {
     NodeState.DISABLED -> "停用"

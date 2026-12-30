@@ -2,7 +2,9 @@ package com.pulse.tts.ui.util
 
 import com.pulse.tts.data.CallMode
 import com.pulse.tts.data.TtsNode
+import com.pulse.tts.data.builtinNode
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -376,11 +378,60 @@ class NodePresentationTest {
     }
 
     @Test
-    fun speedLabel_showsLatestResultAndTime() {
-        val node = node().copy(lastSpeedMs = 320, lastSpeedAt = now - 12_000)
+    fun cardMeta_separatesLatencyAndSpeed() {
+        val available = node().copy(
+            health = TtsNode.Health.OK,
+            group = "默认",
+            lastLatencyMs = 38,
+            lastSpeedMs = 126,
+        )
+        assertEquals("延迟 38 ms · 测速 126 ms · 默认", available.cardMeta(now))
+        assertEquals("延迟 38 ms · 默认", available.copy(lastSpeedMs = 0).cardMeta(now))
+        assertEquals("可用 · 默认", available.copy(lastLatencyMs = 0, lastSpeedMs = 0).cardMeta(now))
+        assertEquals(
+            "剩余 01:00 · 默认",
+            available.copy(cooldownUntil = now + 60_000).cardMeta(now),
+        )
+    }
 
-        assertEquals("测速 320 ms · 12 秒前", node.speedLabel(now))
-        assertEquals(null, node().speedLabel(now))
+    @Test
+    fun cardMeta_builtinNodeShowsOwnMetricsOrDefaultHint() {
+        val b = builtinNode().copy(
+            health = TtsNode.Health.OK,
+            lastLatencyMs = 64,
+            lastLatencyTcpMs = 22,
+            lastSpeedMs = 31,
+            lastSpeedTcpMs = 31,
+            lastSpeedRounds = 3,
+            lastSpeedAt = now - 5_000,
+        )
+        assertEquals("内置 · 延迟 64 ms · 测速 31 ms", b.cardMeta(now))
+        assertEquals("内置 · 延迟 64 ms", b.copy(lastSpeedMs = 0).cardMeta(now))
+        assertEquals("内置 · 微软 TTS · 免配置", builtinNode().cardMeta(now))
+        assertEquals("64 ms · TCP 握手 22 ms", b.latencyDetailLabel())
+        assertEquals("31 ms · TCP 3 轮平均 · 5 秒前", b.speedDetailLabel(now))
+    }
+
+    @Test
+    fun detailLabels_showLatencyAndSpeedBreakdown() {
+        val n = node().copy(
+            health = TtsNode.Health.OK,
+            lastLatencyMs = 38,
+            lastLatencyTcpMs = 12,
+            lastSpeedMs = 126,
+            lastSpeedTcpMs = 14,
+            lastSpeedRounds = 3,
+            lastSpeedAt = now - 12_000,
+        )
+        assertEquals("38 ms · TCP 握手 12 ms", n.latencyDetailLabel())
+        assertEquals("126 ms · TCP 握手 14 ms · 3 轮平均 · 12 秒前", n.speedDetailLabel(now))
+        assertEquals("38 ms", n.copy(lastLatencyTcpMs = 0).latencyDetailLabel())
+        assertEquals(
+            "126 ms · 2 轮平均 · 12 秒前",
+            n.copy(lastSpeedTcpMs = 0, lastSpeedRounds = 2).speedDetailLabel(now),
+        )
+        assertNull(node().latencyDetailLabel())
+        assertNull(node().speedDetailLabel(now))
     }
 
     @Test
