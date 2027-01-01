@@ -435,6 +435,36 @@ class NodePresentationTest {
     }
 
     @Test
+    fun sortNodesForSelection_ordersByLatencyThenUntestedWithStableTies() {
+        val nodes = listOf(
+            node(health = TtsNode.Health.UNKNOWN).copy(id = "untested1", lastLatencyMs = 0),
+            node().copy(id = "slow", lastLatencyMs = 90),
+            node().copy(id = "untested2", lastLatencyMs = 0),
+            node().copy(id = "tie1", lastLatencyMs = 40),
+            node().copy(id = "fast", lastLatencyMs = 15),
+            node().copy(id = "tie2", lastLatencyMs = 40),
+        )
+        assertEquals(
+            listOf("fast", "tie1", "tie2", "slow", "untested1", "untested2"),
+            sortNodesForSelection(nodes).map { it.id },
+        )
+    }
+
+    @Test
+    fun sortNodesForSelection_putsDisabledLastKeepingTheirOrder() {
+        val nodes = listOf(
+            node(disabled = true).copy(id = "disabledSlow", lastLatencyMs = 10),
+            node().copy(id = "slow", lastLatencyMs = 90),
+            node(disabled = true).copy(id = "disabledUntested", lastLatencyMs = 0),
+            node().copy(id = "fast", lastLatencyMs = 15),
+        )
+        assertEquals(
+            listOf("fast", "slow", "disabledSlow", "disabledUntested"),
+            sortNodesForSelection(nodes).map { it.id },
+        )
+    }
+
+    @Test
     fun validateNodeDraft_rejectsBlankName() {
         assertEquals("给节点起个名字", validateNodeDraft("  ", "https://tts.example.com"))
     }

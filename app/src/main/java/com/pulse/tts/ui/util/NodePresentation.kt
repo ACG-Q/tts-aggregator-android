@@ -75,6 +75,28 @@ fun TtsNode.secondaryLabel(now: Long = System.currentTimeMillis()): String {
     }
 }
 
+/**
+ * 多选页节点排序：未停用在前（有延迟按延迟升序，无延迟排后），停用节点置底；
+ * 同延迟、同状态之间保持输入顺序（稳定排序）。
+ */
+internal fun sortNodesForSelection(nodes: List<TtsNode>): List<TtsNode> =
+    nodes.sortedWith { a, b ->
+        when {
+            a.disabled != b.disabled -> if (a.disabled) 1 else -1
+            a.disabled -> 0
+            else -> {
+                val la = a.lastLatencyMs.takeIf { it > 0 }
+                val lb = b.lastLatencyMs.takeIf { it > 0 }
+                when {
+                    la != null && lb != null -> la.compareTo(lb)
+                    la != null -> -1
+                    lb != null -> 1
+                    else -> 0
+                }
+            }
+        }
+    }
+
 /** 卡片 meta 行：可用时分开显示延迟与测速；内置节点带「内置」前缀。 */
 fun TtsNode.cardMeta(now: Long = System.currentTimeMillis()): String {
     val latency = lastLatencyMs.takeIf { it > 0 }
