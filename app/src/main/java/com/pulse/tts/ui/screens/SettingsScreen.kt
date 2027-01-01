@@ -525,7 +525,7 @@ fun SettingsScreen(
                 SettingSheetOption(
                     id = CallMode.AUTO.name,
                     label = "自动",
-                    description = "按健康度与最近测试时间自动选择",
+                    description = "自动队列按延迟顺序尝试，失败切换并临时冷却",
                     selected = pool.mode == CallMode.AUTO,
                 ),
                 SettingSheetOption(

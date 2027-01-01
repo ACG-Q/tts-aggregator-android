@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -21,7 +20,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Pause
@@ -37,7 +35,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -55,10 +52,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pulse.tts.data.ApiVersion
-import com.pulse.tts.data.CallMode
 import com.pulse.tts.data.TtsNode
-import com.pulse.tts.data.knownGroups
-import com.pulse.tts.data.nodeDisplayName
 import com.pulse.tts.data.parseNodeImport
 import com.pulse.tts.ui.theme.MonoTextStyle
 import com.pulse.tts.ui.util.BadgeTone
@@ -67,9 +61,7 @@ import com.pulse.tts.ui.util.NodeState
 import com.pulse.tts.ui.util.latencyDetailLabel
 import com.pulse.tts.ui.util.relativeTimeLabel
 import com.pulse.tts.ui.util.speedDetailLabel
-import com.pulse.tts.ui.util.statusBadge
 import com.pulse.tts.ui.util.statusLabel
-import com.pulse.tts.ui.util.statusTone
 import com.pulse.tts.ui.util.uiState
 import com.pulse.tts.ui.util.validateNodeDraft
 
@@ -77,10 +69,7 @@ import com.pulse.tts.ui.util.validateNodeDraft
 @Composable
 fun NodeDetailSheet(
     node: TtsNode,
-    mode: CallMode,
     badges: NodeBadges,
-    inGroup: Boolean,
-    isManual: Boolean,
     now: Long,
     testing: Boolean,
     speeding: Boolean,
@@ -89,8 +78,6 @@ fun NodeDetailSheet(
     onSpeed: () -> Unit,
     onClearCooldown: () -> Unit,
     onToggleDisabled: () -> Unit,
-    onToggleGroup: () -> Unit,
-    onSetManual: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
 ) {
@@ -142,7 +129,7 @@ fun NodeDetailSheet(
             )
             Spacer(Modifier.height(4.dp))
             Text(
-                "健康度决定自动调度的顺序",
+                "延迟用于排序；调用连续失败会进入冷却",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -256,26 +243,6 @@ fun NodeDetailSheet(
                     onClick = onDelete,
                     modifier = Modifier.fillMaxWidth(),
                     risk = true,
-                )
-            }
-
-            if (mode != CallMode.AUTO) {
-                Spacer(Modifier.height(8.dp))
-                val label = when {
-                    mode == CallMode.GROUP && inGroup -> "移出轮询"
-                    mode == CallMode.GROUP -> "加入轮询"
-                    isManual -> "已是当前节点"
-                    else -> "设为当前节点"
-                }
-                DetailAction(
-                    label = label,
-                    icon = Icons.Rounded.Check,
-                    enabled = !(mode == CallMode.GROUP && inGroup) &&
-                        !(mode == CallMode.MANUAL && isManual),
-                    onClick = {
-                        if (mode == CallMode.GROUP) onToggleGroup() else onSetManual()
-                    },
-                    modifier = Modifier.fillMaxWidth(),
                 )
             }
 
@@ -679,200 +646,6 @@ fun BatchAddSheet(
                 }
             }
         }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun GroupSelectSheet(
-    nodes: List<TtsNode>,
-    initialSelected: Set<String>,
-    now: Long = System.currentTimeMillis(),
-    onDismiss: () -> Unit,
-    onSave: (Set<String>) -> Unit,
-) {
-    val haptics = LocalAppHaptics.current
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val groups = remember(nodes) { knownGroups(nodes) }
-    val nodeIds = remember(nodes) { nodes.map { it.id }.toSet() }
-    var filter by remember { mutableStateOf<String?>(null) }
-    var selected by remember(initialSelected) { mutableStateOf(initialSelected) }
-    val selectedCount = selected.count { it in nodeIds }
-    val visible = if (filter == null) nodes else nodes.filter { it.group == filter }
-
-    fun toggle(id: String) {
-        selected = if (id in selected) selected - id else selected + id
-    }
-
-    AppBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
-        ) {
-            Text(
-                "选择轮询节点",
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold,
-            )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                "按列表顺序轮流调用，单节点失败自动切换。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-
-            Spacer(Modifier.height(12.dp))
-            Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                FilterChip(
-                    label = "全部",
-                    selected = filter == null,
-                    onClick = { filter = null },
-                )
-                groups.forEach { group ->
-                    FilterChip(
-                        label = group,
-                        selected = filter == group,
-                        onClick = { filter = group },
-                    )
-                }
-            }
-
-            Spacer(Modifier.height(8.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "已选 $selectedCount / ${nodes.size}",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.weight(1f))
-                TextButton(onClick = { selected = selected + visible.map { it.id } }) {
-                    Text("全选当前")
-                }
-                TextButton(onClick = { selected = emptySet() }) {
-                    Text("清空")
-                }
-            }
-
-            Column(
-                modifier = Modifier
-                    .heightIn(max = 360.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                visible.forEach { node ->
-                    val checked = node.id in selected
-                    Surface(
-                        onClick = {
-                            haptics.toggle()
-                            toggle(node.id)
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(10.dp),
-                        color = if (checked) {
-                            MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)
-                        } else {
-                            MaterialTheme.colorScheme.surface
-                        },
-                        border = BorderStroke(
-                            1.dp,
-                            if (checked) MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
-                            else MaterialTheme.colorScheme.outlineVariant,
-                        ),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            NodeSelectBox(
-                                checked = checked,
-                                onClick = { toggle(node.id) },
-                            )
-                            Spacer(Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        node.label.ifBlank { node.baseUrl },
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    val badge = node.statusBadge(now)
-                                    if (badge != null) {
-                                        Spacer(Modifier.width(6.dp))
-                                        NodeBadge(
-                                            badge,
-                                            tone = node.statusTone(now) ?: BadgeTone.OK,
-                                        )
-                                    }
-                                }
-                                Text(
-                                    "${node.group} · ${nodeDisplayName(node.baseUrl)}",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(12.dp))
-            Button(
-                onClick = {
-                    haptics.tap()
-                    onSave(selected.filter { it in nodeIds }.toSet())
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(50.dp),
-                shape = RoundedCornerShape(14.dp),
-            ) {
-                Text("保存轮询池")
-            }
-        }
-    }
-}
-
-@Composable
-private fun FilterChip(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(9.dp),
-        color = if (selected) {
-            MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
-        } else {
-            MaterialTheme.colorScheme.surface
-        },
-        border = BorderStroke(
-            1.dp,
-            if (selected) MaterialTheme.colorScheme.primary
-            else MaterialTheme.colorScheme.outlineVariant,
-        ),
-    ) {
-        Text(
-            label,
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-            color = if (selected) MaterialTheme.colorScheme.primary
-            else MaterialTheme.colorScheme.onSurfaceVariant,
-        )
     }
 }
 
