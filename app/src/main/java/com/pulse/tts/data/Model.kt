@@ -167,11 +167,36 @@ enum class CallMode {
 @Serializable
 data class PoolConfig(
     val mode: CallMode = CallMode.AUTO,
+    /** 自动队列成员 ID；null = 旧配置尚未迁移，空列表 = 用户清空 */
+    val autoQueue: List<String>? = null,
     val groupIds: List<String> = emptyList(),
     val manualId: String? = null,
     val groupLastId: String? = null, // 轮询池上次成功节点 ID；null 从第一个候选开始
     val manualFailCount: Int = 0,    // 手选连续失败计数
 )
+
+/** 升级后首次迁移的自动队列：所有未停用的普通节点，保持传入顺序。 */
+fun seedAutoQueue(nodes: List<TtsNode>): List<String> =
+    nodes.filter { !it.builtin && !it.disabled }.map { it.id }
+
+/** 若旧配置尚未迁移自动队列，用 [nodeIds] 一次性写入；已迁移则原样返回。 */
+fun PoolConfig.seedAutoQueueIfNeeded(nodeIds: List<String>): PoolConfig =
+    if (autoQueue != null) this else copy(autoQueue = nodeIds)
+
+/** 新节点追加到自动队列末尾并去重；未迁移或无需变更时原样返回（未迁移时由迁移统一灌入）。 */
+fun PoolConfig.appendAutoQueue(nodeIds: Collection<String>): PoolConfig {
+    val current = autoQueue ?: return this
+    if (nodeIds.isEmpty()) return this
+    val added = nodeIds.filterNot { it in current }
+    return if (added.isEmpty()) this else copy(autoQueue = current + added)
+}
+
+/** 切换自动队列成员：内置节点忽略；已在队列则移除，否则追加到末尾；未迁移视为空队列。 */
+fun PoolConfig.toggleAutoQueue(nodeId: String, isBuiltin: Boolean = false): PoolConfig {
+    if (isBuiltin) return this
+    val current = autoQueue ?: emptyList()
+    return if (nodeId in current) copy(autoQueue = current - nodeId) else copy(autoQueue = current + nodeId)
+}
 
 /** 轮询成功后记录成功节点；仅当仍处于轮询模式且节点仍在轮询池时生效。 */
 fun PoolConfig.recordGroupSuccess(nodeId: String): PoolConfig =
@@ -183,6 +208,7 @@ fun PoolConfig.withoutNodes(deletedIds: Collection<String>): PoolConfig {
     val ids = deletedIds.toSet()
     val manualRemoved = manualId in ids
     return copy(
+        autoQueue = autoQueue?.filterNot { it in ids },
         groupIds = groupIds.filterNot { it in ids },
         manualId = if (manualRemoved) null else manualId,
         manualFailCount = if (manualRemoved || manualId == null) 0 else manualFailCount,

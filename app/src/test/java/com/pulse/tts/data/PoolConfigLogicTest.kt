@@ -200,4 +200,49 @@ class PoolConfigLogicTest {
         assertEquals(cfg, result)
         assertEquals(2, result.manualFailCount)
     }
+
+    @Test
+    fun `自动队列旧配置默认为空表示未迁移`() {
+        assertNull(PoolConfig().autoQueue)
+        assertEquals(listOf("a"), PoolConfig(autoQueue = listOf("a")).autoQueue)
+    }
+
+    @Test
+    fun `删除节点同时从自动队列移除并保留顺序`() {
+        val cfg = PoolConfig(mode = CallMode.AUTO, autoQueue = listOf("a", "b", "c"))
+        assertEquals(listOf("a", "c"), cfg.withoutNodes(listOf("b")).autoQueue)
+        assertEquals(emptyList<String>(), cfg.withoutNodes(listOf("a", "b", "c")).autoQueue)
+        assertEquals(listOf("a", "b", "c"), cfg.withoutNodes(emptyList()).autoQueue)
+        val unmigrated = PoolConfig(mode = CallMode.AUTO, autoQueue = null)
+        assertNull(unmigrated.withoutNodes(listOf("a")).autoQueue)
+    }
+
+    @Test
+    fun `未迁移时按节点列表一次性灌入自动队列`() {
+        val unmigrated = PoolConfig(mode = CallMode.AUTO)
+        assertEquals(listOf("x", "y"), unmigrated.seedAutoQueueIfNeeded(listOf("x", "y")).autoQueue)
+        val migrated = PoolConfig(mode = CallMode.AUTO, autoQueue = emptyList())
+        assertEquals(emptyList<String>(), migrated.seedAutoQueueIfNeeded(listOf("x")).autoQueue)
+        val existing = PoolConfig(mode = CallMode.AUTO, autoQueue = listOf("z"))
+        assertEquals(listOf("z"), existing.seedAutoQueueIfNeeded(listOf("x")).autoQueue)
+    }
+
+    @Test
+    fun `新增节点追加到自动队列末尾并去重 未迁移时不抢先写入`() {
+        val cfg = PoolConfig(autoQueue = listOf("a", "b"))
+        assertEquals(listOf("a", "b", "c", "d"), cfg.appendAutoQueue(listOf("c", "a", "d")).autoQueue)
+        assertEquals(cfg, cfg.appendAutoQueue(emptyList()))
+        assertEquals(cfg, cfg.appendAutoQueue(listOf("a")))
+        assertNull(PoolConfig(autoQueue = null).appendAutoQueue(listOf("c")).autoQueue)
+        assertEquals(listOf("c"), PoolConfig(autoQueue = emptyList()).appendAutoQueue(listOf("c")).autoQueue)
+    }
+
+    @Test
+    fun `切换自动队列成员 内置节点忽略 未迁移视为空队列`() {
+        val cfg = PoolConfig(autoQueue = listOf("a", "b"))
+        assertEquals(listOf("a", "b", "c"), cfg.toggleAutoQueue("c").autoQueue)
+        assertEquals(listOf("b"), cfg.toggleAutoQueue("a").autoQueue)
+        assertEquals(cfg, cfg.toggleAutoQueue("c", isBuiltin = true))
+        assertEquals(listOf("a"), PoolConfig(autoQueue = null).toggleAutoQueue("a").autoQueue)
+    }
 }
