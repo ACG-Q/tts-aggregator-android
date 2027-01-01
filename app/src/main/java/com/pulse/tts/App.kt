@@ -17,6 +17,10 @@ import com.pulse.tts.data.UpdateDownloader
 import com.pulse.tts.data.UpdateRepository
 import com.pulse.tts.data.VoiceRepository
 import com.pulse.tts.tts.SynthesisNotification
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import java.io.File
 
 /**
@@ -53,6 +57,12 @@ class AppContainer(context: Context) {
     val nodePool = NodePool(
         nodeRepository, settings, logStore, api, builtinClient, networkMonitor, audioCache,
     )
+
+    init {
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            nodePool.ensureAutoQueueSeeded()
+        }
+    }
 
     // 更新检查
     val updateClient = UpdateClient()

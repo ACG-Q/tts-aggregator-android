@@ -11,8 +11,10 @@ import com.pulse.tts.data.NetworkState
 import com.pulse.tts.data.NodeRepository
 import com.pulse.tts.data.SettingsStore
 import com.pulse.tts.data.TtsNode
+import com.pulse.tts.data.appendAutoQueue
 import com.pulse.tts.data.clearManualFailOnProbeSuccess
 import com.pulse.tts.data.parseNodeImport
+import com.pulse.tts.data.toggleAutoQueue
 import com.pulse.tts.data.withoutNodes
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -176,6 +178,7 @@ class NodesViewModel(
             withContext(Dispatchers.Main) { onDone(saveMessage) }
 
             val id = savedId ?: return@launch
+            settings.updatePoolConfig { it.appendAutoQueue(listOf(id)) }
             val testMessage = try {
                 repo.probeAndUpdate(id)
                 when (repo.get(id)?.health) {
@@ -299,6 +302,10 @@ class NodesViewModel(
                         "没有新节点，跳过重复 $skipped 个"
                     } else {
                         repo.saveRawBatch(unique)
+                        val addedIds = unique.mapNotNull { draft ->
+                            repo.nodes.value.firstOrNull { it.baseUrl == draft.url }?.id
+                        }
+                        settings.updatePoolConfig { it.appendAutoQueue(addedIds) }
                         if (autoTest && network.isOnline()) {
                             val addedUrls = unique.map { it.url }.toSet()
                             val addedIds = repo.nodes.value
@@ -321,6 +328,12 @@ class NodesViewModel(
 
     fun setMode(mode: CallMode) {
         settings.updatePoolConfig { it.copy(mode = mode) }
+    }
+
+    /** 多选页：切换节点是否加入自动队列（内置节点不可加入） */
+    fun toggleAutoQueueMember(id: String) {
+        val node = nodes.value.find { it.id == id } ?: return
+        settings.updatePoolConfig { it.toggleAutoQueue(id, isBuiltin = node.builtin) }
     }
 
     /** 轮询模式：勾选/取消轮询池成员 */

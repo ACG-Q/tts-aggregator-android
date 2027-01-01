@@ -45,6 +45,15 @@ class NodePool(
     /** 正在进行的轮询请求占用的起始节点 ID（按引用计数） */
     private val groupInFlight = InFlightNodes()
 
+    /** 旧配置首次迁移：仓库就绪后按当前节点列表一次性写入自动队列；已迁移则无操作。 */
+    suspend fun ensureAutoQueueSeeded() {
+        repo.awaitReady()
+        settings.updatePoolConfig { cur ->
+            if (cur.autoQueue != null) cur
+            else cur.seedAutoQueueIfNeeded(seedAutoQueue(repo.nodes.value))
+        }
+    }
+
     /** 入口：所有朗读（首页 HTTP 朗读、系统 TTS）都走这里 */
     suspend fun synthesize(
         text: String,
@@ -54,6 +63,7 @@ class NodePool(
         // 先查缓存再判断网络：断网时重复朗读同一段话依然能播放
         cache.get(text, prefs)?.let { return Result.success(it) }
         repo.awaitReady()
+        ensureAutoQueueSeeded()
         if (!network.isOnline()) {
             onEvent(SynthesisEvent.Offline)
             return Result.failure(IllegalStateException(NETWORK_UNAVAILABLE_MESSAGE))
