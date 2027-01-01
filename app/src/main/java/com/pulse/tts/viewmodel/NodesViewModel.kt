@@ -14,6 +14,7 @@ import com.pulse.tts.data.TtsNode
 import com.pulse.tts.data.appendAutoQueue
 import com.pulse.tts.data.clearManualFailOnProbeSuccess
 import com.pulse.tts.data.parseNodeImport
+import com.pulse.tts.data.removeTrailingSlash
 import com.pulse.tts.data.toggleAutoQueue
 import com.pulse.tts.data.withoutNodes
 import kotlinx.coroutines.Dispatchers
@@ -175,10 +176,13 @@ class NodesViewModel(
             } finally {
                 _adding.value = false
             }
+            val id = savedId
+            if (id != null) {
+                settings.updatePoolConfig { it.appendAutoQueue(listOf(id)) }
+            }
             withContext(Dispatchers.Main) { onDone(saveMessage) }
+            if (id == null) return@launch
 
-            val id = savedId ?: return@launch
-            settings.updatePoolConfig { it.appendAutoQueue(listOf(id)) }
             val testMessage = try {
                 repo.probeAndUpdate(id)
                 when (repo.get(id)?.health) {
@@ -291,7 +295,9 @@ class NodesViewModel(
         viewModelScope.launch(Dispatchers.IO) {
             _importing.value = true
             val message = try {
-                val drafts = parseNodeImport(raw).map { it.copy(group = group) }
+                val drafts = parseNodeImport(raw).map {
+                    it.copy(url = it.url.removeTrailingSlash(), group = group)
+                }
                 if (drafts.isEmpty()) {
                     "没有可导入的节点"
                 } else {
@@ -307,10 +313,6 @@ class NodesViewModel(
                         }
                         settings.updatePoolConfig { it.appendAutoQueue(addedIds) }
                         if (autoTest && network.isOnline()) {
-                            val addedUrls = unique.map { it.url }.toSet()
-                            val addedIds = repo.nodes.value
-                                .filter { it.baseUrl in addedUrls }
-                                .map { it.id }
                             repo.probeAll(addedIds)
                         }
                         "已导入 ${unique.size} 个节点，跳过重复 $skipped 个"

@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -758,7 +759,14 @@ private fun NodeCard(
         ),
         shadowElevation = if (highlighted) 2.dp else 0.dp,
     ) {
-        Column(modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 10.dp)) {
+        Column(
+            modifier = Modifier.padding(
+                start = 14.dp,
+                end = 14.dp,
+                top = 14.dp,
+                bottom = if (selectMode) 10.dp else 14.dp,
+            ),
+        ) {
             Row(verticalAlignment = Alignment.Top) {
                 if (selectMode) {
                     NodeSelectBox(checked = checked, onClick = onToggleCheck)
@@ -859,15 +867,17 @@ private fun QueueChipRow(
             active = !node.builtin && inAutoQueue,
             enabled = enabled && !node.builtin,
             locked = node.builtin,
+            dimmed = node.disabled,
             showCheck = !node.builtin && inAutoQueue,
             badge = if (node.builtin) null else autoPosition,
             onClick = onToggleAuto,
-            modifier = Modifier.weight(1f),
+            modifier = if (node.builtin) Modifier.wrapContentWidth() else Modifier.weight(1f),
         )
         QueueChip(
             label = "轮询池",
             active = inGroup,
             enabled = enabled,
+            dimmed = node.disabled,
             showCheck = inGroup,
             onClick = onToggleGroup,
             modifier = Modifier.weight(1f),
@@ -876,6 +886,7 @@ private fun QueueChipRow(
             label = "手选",
             active = isManual,
             enabled = enabled,
+            dimmed = node.disabled,
             showCheck = isManual,
             onClick = onToggleManual,
             modifier = Modifier.weight(1f),
@@ -889,6 +900,7 @@ private fun QueueChip(
     active: Boolean,
     enabled: Boolean,
     locked: Boolean = false,
+    dimmed: Boolean = false,
     showCheck: Boolean = false,
     badge: Int? = null,
     onClick: () -> Unit,
@@ -913,7 +925,7 @@ private fun QueueChip(
     Surface(
         onClick = onClick,
         enabled = enabled,
-        modifier = modifier.height(30.dp).alpha(if (enabled || locked) 1f else 0.45f),
+        modifier = modifier.height(30.dp).alpha(if (dimmed) 0.45f else 1f),
         shape = RoundedCornerShape(9.dp),
         color = background,
         contentColor = content,

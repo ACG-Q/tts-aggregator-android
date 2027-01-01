@@ -48,6 +48,7 @@ class NodePool(
     /** 旧配置首次迁移：仓库就绪后按当前节点列表一次性写入自动队列；已迁移则无操作。 */
     suspend fun ensureAutoQueueSeeded() {
         repo.awaitReady()
+        if (settings.poolConfig.value.autoQueue != null) return
         settings.updatePoolConfig { cur ->
             if (cur.autoQueue != null) cur
             else cur.seedAutoQueueIfNeeded(seedAutoQueue(repo.nodes.value))
