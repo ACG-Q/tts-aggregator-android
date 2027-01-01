@@ -12,8 +12,8 @@ import kotlinx.coroutines.withContext
 /**
  * 节点池：按配置的调用逻辑调度多个节点合成。
  *
- * - [CallMode.AUTO]   自动：按健康度与最近测试时间顺序尝试，失败自动切换；
- *                     连续失败 3 次 → 冷却 10 分钟（期间不参与调度）
+ * - [CallMode.AUTO]   自动：显式自动队列按最近测延迟升序依次尝试，失败自动切换；
+ *                     连续失败 3 次 → 冷却 10 分钟（期间跳过，到点回到原位）；内置节点固定兜底
  * - [CallMode.GROUP]  轮询：池内依次尝试，成功后记录本次成功节点，下次从它之后轮换；
  *                     并发请求避让彼此正在占用的起始节点；池成员由用户显式勾选，
  *                     不按健康度 FAIL 预过滤（异常节点仍按顺序尝试）
@@ -151,9 +151,10 @@ class NodePool(
             return Result.failure(IllegalStateException(NETWORK_UNAVAILABLE_MESSAGE))
         }
         val now = System.currentTimeMillis()
-        val candidates = selectAutoCandidates(nodes, now)
+        val queue = config.autoQueue.orEmpty()
+        val candidates = selectAutoCandidates(nodes, queue, now)
         if (candidates.isEmpty()) {
-            val message = autoUnavailableMessage(nodes, now)
+            val message = autoUnavailableMessage(nodes, queue, now)
             onEvent(SynthesisEvent.Failed(message, CallMode.AUTO))
             return Result.failure(IllegalStateException(message))
         }
@@ -392,31 +393,63 @@ class NodePool(
 }
 
 /**
- * 自动模式候选：普通节点按原规则过滤排序（异常 / 停用 / 冷却排除，健康优先、最近测试在前），
- * 随后追加启用中的内置节点作为兜底（不受健康度与冷却影响，停用时排除）。
- * 抽成纯函数便于单测（无 Android 依赖）。
+ * 自动队列的调度顺序：只取队列中仍存在且非内置的成员，按最近测延迟升序（未测 / 测延迟失败排后），
+ * 同延迟或同为未测时保持队列中的加入先后（稳定排序）。抽成纯函数便于单测。
  */
-internal fun selectAutoCandidates(nodes: List<TtsNode>, now: Long): List<TtsNode> {
-    val normal = nodes
-        .filter {
-            !it.builtin && it.health != TtsNode.Health.FAIL && !it.disabled && !it.isCoolingDown(now)
-        }
-        .sortedWith(compareBy({ it.health.ordinal }, { -it.lastChecked }))
-    val fallback = nodes.filter { it.builtin && !it.disabled }
-    return normal + fallback
+internal fun orderedAutoQueueIds(nodes: List<TtsNode>, autoQueue: Collection<String>): List<String> {
+    val byId = nodes.associateBy { it.id }
+    return autoQueue.distinct()
+        .filter { id -> byId[id]?.builtin == false }
+        .sortedWith(
+            compareBy<String> { id ->
+                val latency = byId.getValue(id).lastLatencyMs
+                if (latency > 0) 0 else 1
+            }.thenBy { id ->
+                val latency = byId.getValue(id).lastLatencyMs
+                if (latency > 0) latency else 0L
+            },
+        )
 }
 
 /**
- * 自动模式无可用候选时的提示：只统计未停用的普通冷却节点；
- * 健康度 FAIL 的节点需重新测试通过才会回自动池，统一提示去节点页重新测试。
- * 内置节点被停用时补充启用提示。
+ * 自动模式候选：按 [orderedAutoQueueIds] 的顺序取队列成员，跳过停用与冷却中的节点，
+ * 末尾追加启用中的内置节点作为兜底（不受冷却与健康度影响）。健康度不参与过滤。
  */
-internal fun autoUnavailableMessage(nodes: List<TtsNode>, now: Long): String {
-    val cooling = nodes.count { !it.builtin && !it.disabled && it.isCoolingDown(now) }
-    val msg = if (cooling > 0) "所有节点均不可用（$cooling 个冷却中）" else "没有可用节点"
-    val base = "$msg，请在「节点」页重新测试"
+internal fun selectAutoCandidates(
+    nodes: List<TtsNode>,
+    autoQueue: Collection<String>,
+    now: Long,
+): List<TtsNode> {
+    val byId = nodes.associateBy { it.id }
+    val queued = orderedAutoQueueIds(nodes, autoQueue)
+        .mapNotNull { byId[it] }
+        .filter { !it.disabled && !it.isCoolingDown(now) }
+    val fallback = nodes.filter { it.builtin && !it.disabled }
+    return queued + fallback
+}
+
+/**
+ * 自动模式无可用候选时的提示：区分队列为空、队列节点均已不存在、队列成员全部停用或冷却；
+ * 内置兜底被停用时补充启用提示。
+ */
+internal fun autoUnavailableMessage(
+    nodes: List<TtsNode>,
+    autoQueue: Collection<String>,
+    now: Long,
+): String {
+    val ids = autoQueue.distinct()
+    val members = ids.mapNotNull { id -> nodes.firstOrNull { it.id == id && !it.builtin } }
+    val base = when {
+        ids.isEmpty() -> "自动队列为空，请在「节点」页多选加入节点"
+        members.isEmpty() -> "自动队列中的节点已不存在，请重新选择"
+        else -> {
+            val disabled = members.count { it.disabled }
+            val cooling = members.count { !it.disabled && it.isCoolingDown(now) }
+            "自动队列内节点均不可用（停用 $disabled 个 · 冷却 $cooling 个），请在「节点」页调整"
+        }
+    }
     return if (nodes.any { it.builtin && it.disabled }) {
-        "$base；内置兜底已停用，请在「节点」页启用或重新测试节点"
+        "$base；内置兜底已停用，请在「节点」页启用"
     } else {
         base
     }

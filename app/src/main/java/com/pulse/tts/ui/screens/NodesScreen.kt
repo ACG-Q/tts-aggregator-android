@@ -189,7 +189,8 @@ fun NodesScreen(
     val summary = nodes.nodeSummary(now)
     val primaryId = remember(nodes, config, now) {
         when (config.mode) {
-            CallMode.AUTO -> selectAutoCandidates(nodes, now).firstOrNull()?.id
+            CallMode.AUTO -> selectAutoCandidates(nodes, config.autoQueue.orEmpty(), now)
+                .firstOrNull()?.id
             CallMode.GROUP -> selectGroupOrder(nodes, config.groupIds, config.groupLastId, now)
                 .firstOrNull()?.id
             CallMode.MANUAL -> config.manualId

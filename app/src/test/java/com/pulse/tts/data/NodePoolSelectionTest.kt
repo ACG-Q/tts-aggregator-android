@@ -14,6 +14,8 @@ class NodePoolSelectionTest {
         disabled: Boolean = false,
         cooldownUntil: Long = 0,
         lastChecked: Long = 0,
+        lastLatencyMs: Long = 0,
+        builtin: Boolean = false,
     ) = TtsNode(
         id = id,
         baseUrl = "http://$id",
@@ -21,32 +23,110 @@ class NodePoolSelectionTest {
         disabled = disabled,
         cooldownUntil = cooldownUntil,
         lastChecked = lastChecked,
+        lastLatencyMs = lastLatencyMs,
+        builtin = builtin,
     )
 
     @Test
-    fun `自动候选排除停用节点`() {
-        val list = listOf(node("a"), node("b", disabled = true))
-        assertEquals(listOf("a"), selectAutoCandidates(list, now).map { it.id })
+    fun `自动队列顺序按延迟升序 未测排后 同延迟按加入先后`() {
+        val nodes = listOf(
+            node("slow", lastLatencyMs = 90),
+            node("fast", lastLatencyMs = 20),
+            node("untestedB"),
+            node("tieA", lastLatencyMs = 50),
+            node("tieB", lastLatencyMs = 50),
+            node("untestedA"),
+        )
+        val queue = listOf("tieA", "untestedB", "slow", "fast", "tieB", "untestedA", "gone")
+        assertEquals(
+            listOf("fast", "tieA", "tieB", "slow", "untestedB", "untestedA"),
+            orderedAutoQueueIds(nodes, queue),
+        )
     }
 
     @Test
-    fun `自动候选排除异常与冷却节点`() {
-        val list = listOf(
+    fun `自动队列只取存在且非内置的成员`() {
+        val nodes = listOf(node("a"), node("builtin", builtin = true))
+        assertEquals(listOf("a"), orderedAutoQueueIds(nodes, listOf("builtin", "gone", "a")))
+        assertEquals(emptyList<String>(), orderedAutoQueueIds(nodes, emptyList()))
+    }
+
+    @Test
+    fun `自动候选按队列延迟顺序 排除停用冷却 内置兜底最后`() {
+        val nodes = listOf(
+            node("disabled", disabled = true, lastLatencyMs = 10),
+            node("cooling", cooldownUntil = now + 1000, lastLatencyMs = 20),
+            node("slow", lastLatencyMs = 80),
+            node("fast", lastLatencyMs = 30),
+            node("untested"),
+            node("builtin", builtin = true, lastLatencyMs = 1),
+        )
+        val queue = listOf("slow", "disabled", "cooling", "untested", "fast", "builtin")
+        assertEquals(
+            listOf("fast", "slow", "untested", "builtin"),
+            selectAutoCandidates(nodes, queue, now).map { it.id },
+        )
+    }
+
+    @Test
+    fun `自动候选不因测延迟失败踢出队列`() {
+        val failed = node("failed", health = TtsNode.Health.FAIL, lastLatencyMs = 0)
+        val ok = node("ok", lastLatencyMs = 40)
+        assertEquals(
+            listOf("ok", "failed"),
+            selectAutoCandidates(listOf(failed, ok), listOf("failed", "ok"), now).map { it.id },
+        )
+    }
+
+    @Test
+    fun `自动候选内置停用时不兜底 无队列成员时只留内置`() {
+        val nodes = listOf(node("a", disabled = true), node("builtinOff", builtin = true, disabled = true))
+        assertEquals(emptyList<String>(), selectAutoCandidates(nodes, listOf("a"), now).map { it.id })
+        val nodes2 = listOf(node("builtin", builtin = true))
+        assertEquals(listOf("builtin"), selectAutoCandidates(nodes2, emptyList(), now).map { it.id })
+    }
+
+    @Test
+    fun `升级灌入只取未停用普通节点并保持列表顺序`() {
+        val nodes = listOf(
             node("ok"),
-            node("fail", health = TtsNode.Health.FAIL),
             node("cooling", cooldownUntil = now + 1000),
+            node("failed", health = TtsNode.Health.FAIL),
+            node("disabled", disabled = true),
+            node("builtin", builtin = true),
         )
-        assertEquals(listOf("ok"), selectAutoCandidates(list, now).map { it.id })
+        assertEquals(listOf("ok", "cooling", "failed"), seedAutoQueue(nodes))
     }
 
     @Test
-    fun `自动候选健康优先 同健康度最近测试在前`() {
-        val list = listOf(
-            node("unknown", health = TtsNode.Health.UNKNOWN, lastChecked = 999),
-            node("okOld", lastChecked = 100),
-            node("okNew", lastChecked = 500),
+    fun `自动空池提示区分空队列 已不存在 停用冷却 内置停用`() {
+        val nodes = listOf(
+            node("d", disabled = true),
+            node("c", cooldownUntil = now + 1000),
+            node("builtin", builtin = true),
         )
-        assertEquals(listOf("okNew", "okOld", "unknown"), selectAutoCandidates(list, now).map { it.id })
+        assertEquals(
+            "自动队列为空，请在「节点」页多选加入节点",
+            autoUnavailableMessage(nodes, emptyList(), now),
+        )
+        assertEquals(
+            "自动队列中的节点已不存在，请重新选择",
+            autoUnavailableMessage(nodes, listOf("gone"), now),
+        )
+        assertEquals(
+            "自动队列内节点均不可用（停用 1 个 · 冷却 1 个），请在「节点」页调整",
+            autoUnavailableMessage(nodes, listOf("d", "c"), now),
+        )
+        val builtinOff = nodes.map { if (it.builtin) it.copy(disabled = true) else it }
+        assertEquals(
+            "自动队列为空，请在「节点」页多选加入节点；内置兜底已停用，请在「节点」页启用",
+            autoUnavailableMessage(builtinOff, emptyList(), now),
+        )
+        val queueWithBuiltin = listOf("d", "c", "builtin")
+        assertEquals(
+            "自动队列内节点均不可用（停用 1 个 · 冷却 1 个），请在「节点」页调整",
+            autoUnavailableMessage(nodes, queueWithBuiltin, now),
+        )
     }
 
     @Test
@@ -138,21 +218,6 @@ class NodePoolSelectionTest {
             listOf("a", "b", "c"),
             selectGroupOrder(list, ids, lastId = null, now = now, inFlight = setOf("gone")).map { it.id },
         )
-    }
-
-    @Test
-    fun `自动空池提示不把停用节点算作冷却`() {
-        val list = listOf(
-            node("disabledCooling", disabled = true, cooldownUntil = now + 1000),
-            node("cooling", cooldownUntil = now + 1000),
-        )
-        assertEquals(
-            "所有节点均不可用（1 个冷却中），请在「节点」页重新测试",
-            autoUnavailableMessage(list, now),
-        )
-        val onlyDisabled = listOf(node("d", disabled = true, cooldownUntil = now + 1000))
-        assertTrue(autoUnavailableMessage(onlyDisabled, now).startsWith("没有可用节点"))
-        assertTrue("冷却中" !in autoUnavailableMessage(onlyDisabled, now))
     }
 
     @Test
